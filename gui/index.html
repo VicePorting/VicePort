@@ -302,6 +302,8 @@
   /* ── Smaller windows ────────────────────────────────────────────────── */
   @media (max-width: 1180px) { .stage { grid-template-columns: minmax(0, 1fr) 330px; gap: 18px; padding: 16px 18px; } .row select { max-width: 170px; } }
   @media (max-height: 700px) { .lede { display: none; } h1 { font-size: clamp(34px, 4.6vw, 60px); } .go { margin-top: 16px; } }
+  .backend-disabled { opacity: .4; pointer-events: none; filter: grayscale(.5); position: relative; }
+  .backend-disabled::after { content: ' (not available on this backend)'; color: #777; font-size: 10px; font-style: italic; margin-left: 6px; }
 </style>
 </head>
 <body>
@@ -844,6 +846,19 @@
       if (mbi.options.length !== s.backends.length) mbi.replaceChildren(...s.backends.map(([v, label]) => new Option(label, v)));
       mbi.value = String(s.backend_version || 2);
     }
+    // Per-backend UI gating: grey settings the selected backend can't read.
+    // V2 has no pre-cache subcommands; V3 ignores resolution / upscaler / frame-gen envs.
+    const UNSUPPORTED_BY_BACKEND = {
+      2: ['precacheShadersBtn','precachePipelinesBtn','precacheAllBtn'],
+      3: ['renderScaleInput','outputInput','upscalerInput','fgInput','fgMultInput'],
+    };
+    document.querySelectorAll('.backend-disabled').forEach(e => e.classList.remove('backend-disabled'));
+    document.querySelectorAll('[data-backend-locked]').forEach(e => { e.disabled = false; e.removeAttribute('data-backend-locked'); });
+    (UNSUPPORTED_BY_BACKEND[s.backend_version] || []).forEach(id => {
+      const node = el(id); if (!node) return;
+      node.disabled = true; node.setAttribute('data-backend-locked','1');
+      (node.closest('label') || node.closest('.row') || node).classList.add('backend-disabled');
+    });
 
     const dismissed = Array.isArray(s.dismissed_banners) ? s.dismissed_banners : [];
     const isDismissed = (id) => dismissed.includes(id);
