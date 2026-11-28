@@ -1764,12 +1764,17 @@ fn launch_game(cfg: &Config, proxy: EventLoopProxy<UserEvent>) -> std::io::Resul
     // backend (V1/V2/V3) understands. Fire it whenever the user asked for a
     // smaller-than-default output (720p pick, or render-scale below 0.9).
     // Honors backends that otherwise ignore RENDER_SCALE / OUTPUT entirely.
+    // SKIPPED when the user picked a 4K-variant upscaler — backends reject the
+    // combination (Series-S internal + 4K upscale profile is mutually exclusive).
     let wants_small = cfg.output_resolution == "1280x720"
         || cfg.output_resolution == "1664x936"
         || (cfg.render_scale > 0.0 && cfg.render_scale < 0.9);
-    if wants_small {
+    let upscaler_is_4k = cfg.upscaler.contains("-4k-");
+    if wants_small && !upscaler_is_4k {
         cmd.env(bcenv!("RENDER_S"), "1");
         stage("override: Series-S internal render path (for backends that ignore render scale)");
+    } else if wants_small && upscaler_is_4k {
+        stage("Series-S render path skipped: your upscaler targets 4K — the two are mutually exclusive on this backend");
     }
     if (0.5..=2.0).contains(&cfg.ambient) {
         cmd.env(bcenv!("AMBIENT"), format!("{:.2}", cfg.ambient));
