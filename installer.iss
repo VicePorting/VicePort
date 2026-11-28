@@ -1,0 +1,66 @@
+; ViceRecompile installer — Inno Setup script.
+; Build: "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+; Output: Output\ViceRecompile-setup.exe
+
+#define AppName        "ViceRecompile"
+#define AppVersion     "1.0.0"
+#define AppExe         "ViceRecompile.exe"
+#define AppPublisher   "ViceRecompile"
+#define SourceDir      "release"
+
+[Setup]
+AppId={{B7F3E8AA-5C4E-4C9A-9E6B-8F5D7A3F1A2B}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppPublisher={#AppPublisher}
+DefaultDirName={autopf}\{#AppName}
+DefaultGroupName={#AppName}
+DisableProgramGroupPage=yes
+OutputBaseFilename=ViceRecompile-setup
+Compression=lzma2/ultra64
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+UninstallDisplayIcon={app}\{#AppExe}
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Files]
+Source: "{#SourceDir}\ViceRecompile.exe";                DestDir: "{app}"; Flags: ignoreversion
+; Four compat backends, selectable from the launcher's Backend dropdown.
+Source: "{#SourceDir}\Vice-V1.exe";                      DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\Vice-V2.exe";                      DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\Vice-V3.exe";                      DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\Vice-V4.exe";                      DestDir: "{app}"; Flags: ignoreversion
+; V2 engine sidecar (--victory-exe arg).
+Source: "{#SourceDir}\ViceCore.exe";                     DestDir: "{app}"; Flags: ignoreversion
+; Vice-Diag.exe: Vice built with --features diagnostics, enables the real
+; code paths behind the diag format-log switch + other diag-only switches. The
+; launcher auto-swaps to this binary when rtv_format_log is on; costs ~5-10%
+; fps while in use. Shipped so the detector that catches the banding Known
+; Problem (and other diag-gated bugs) actually runs.
+Source: "{#SourceDir}\Vice-Diag.exe";                    DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\ViceRecompile.ico";                DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\README.txt";                       DestDir: "{app}"; Flags: ignoreversion
+; Stub DLLs the title imports but the compatibility layer doesn't provide.
+; Launcher auto-copies these next to the game exe at launch if they're missing.
+Source: "{#SourceDir}\XboxBvhBuilder.dll";               DestDir: "{app}\stubs"; Flags: ignoreversion
+Source: "{#SourceDir}\amd_fidelityfx_loader_xbox.dll";   DestDir: "{app}\stubs"; Flags: ignoreversion
+
+[Icons]
+; One top-level Start Menu entry and one Desktop shortcut, both pointing at
+; the launcher. No Uninstall shortcut (users remove via Settings -> Apps).
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\ViceRecompile.ico"
+Name: "{autodesktop}\{#AppName}";  Filename: "{app}\{#AppExe}"; IconFilename: "{app}\ViceRecompile.ico"
+
+[Run]
+Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{userappdata}\ViceRecompile"
+; shortcut: leaves %LOCALAPPDATA%\ViceRecompile\cache untouched so pre-cache
+; survives a reinstall; upgrade to delete it too if users complain about size.
