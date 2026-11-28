@@ -1760,6 +1760,17 @@ fn launch_game(cfg: &Config, proxy: EventLoopProxy<UserEvent>) -> std::io::Resul
         cmd.env(bcenv!("RENDER_SCALE"), format!("{:.2}", cfg.render_scale));
         stage(&format!("override: render scale {:.2}", cfg.render_scale));
     }
+    // Series-S internal render path: the one resolution-reducing knob every
+    // backend (V1/V2/V3) understands. Fire it whenever the user asked for a
+    // smaller-than-default output (720p pick, or render-scale below 0.9).
+    // Honors backends that otherwise ignore RENDER_SCALE / OUTPUT entirely.
+    let wants_small = cfg.output_resolution == "1280x720"
+        || cfg.output_resolution == "1664x936"
+        || (cfg.render_scale > 0.0 && cfg.render_scale < 0.9);
+    if wants_small {
+        cmd.env(bcenv!("RENDER_S"), "1");
+        stage("override: Series-S internal render path (for backends that ignore render scale)");
+    }
     if (0.5..=2.0).contains(&cfg.ambient) {
         cmd.env(bcenv!("AMBIENT"), format!("{:.2}", cfg.ambient));
         stage(&format!("override: ambient {:.2}", cfg.ambient));
@@ -3287,7 +3298,6 @@ const BACKENDS: &[(u32, &str, &str, BackendCli)] = &[
     (1, "Vice-V1.exe", "V1 — Compat backend (legacy)",    BackendCli::Execute),
     (2, "Vice-V2.exe", "V2 — Compat backend (default)",   BackendCli::GameDir),
     (3, "Vice-V3.exe", "V3 — Compat backend (alt A)",     BackendCli::Execute),
-    (4, "Vice-V4.exe", "V4 — Compat backend (alt B)",     BackendCli::Execute),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]

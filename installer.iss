@@ -3,7 +3,7 @@
 ; Output: Output\ViceRecompile-setup.exe
 
 #define AppName        "ViceRecompile"
-#define AppVersion     "1.0.0"
+#define AppVersion     "1.0.1"
 #define AppExe         "ViceRecompile.exe"
 #define AppPublisher   "ViceRecompile"
 #define SourceDir      "release"
@@ -35,7 +35,6 @@ Source: "{#SourceDir}\ViceRecompile.exe";                DestDir: "{app}"; Flags
 Source: "{#SourceDir}\Vice-V1.exe";                      DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\Vice-V2.exe";                      DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\Vice-V3.exe";                      DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\Vice-V4.exe";                      DestDir: "{app}"; Flags: ignoreversion
 ; V2 engine sidecar (--victory-exe arg).
 Source: "{#SourceDir}\ViceCore.exe";                     DestDir: "{app}"; Flags: ignoreversion
 ; Vice-Diag.exe: Vice built with --features diagnostics, enables the real
