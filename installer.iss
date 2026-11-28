@@ -3,7 +3,7 @@
 ; Output: Output\ViceRecompile-setup.exe
 
 #define AppName        "ViceRecompile"
-#define AppVersion     "1.0.4"
+#define AppVersion     "1.0.5"
 #define AppExe         "ViceRecompile.exe"
 #define AppPublisher   "ViceRecompile"
 #define SourceDir      "release"

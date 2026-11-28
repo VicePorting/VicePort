@@ -1332,9 +1332,15 @@ fn launch_game(cfg: &Config, proxy: EventLoopProxy<UserEvent>) -> std::io::Resul
     // NVIDIA 4090 preset (we auto-detect vendor; AMD falls back to 7900xtx).
     // Branch arg shape by backend: V1 (the compat backend) takes --execute <game_exe>,
     // V2+ (the compat backend) take --game-dir <folder>. Both share the backend-env-* envs.
+    // Non-4K FSR/DLSS presets are the backend's "Series S upscaler" path and
+    // only run when the title boots in Series S console mode (see the compat
+    // backend's run.rs: "VICTORY_FSR and VICTORY_DLSS require Series S without
+    // a 4K profile"). Pass --console series-s whenever that preset is picked.
+    let upscaler_non_4k = !cfg.upscaler.is_empty() && !cfg.upscaler.contains("-4k-");
     match backend_entry(cfg.backend_version).3 {
         BackendCli::Execute => {
             cmd.arg("run").arg("--execute").arg(&game_exe);
+            if upscaler_non_4k { cmd.arg("--console").arg("series-s"); }
         }
         BackendCli::GameDir => {
             let _ = &game_exe;
@@ -1343,6 +1349,7 @@ fn launch_game(cfg: &Config, proxy: EventLoopProxy<UserEvent>) -> std::io::Resul
             if core_sibling.is_file() {
                 cmd.arg("--victory-exe").arg(&core_sibling);
             }
+            if upscaler_non_4k { cmd.arg("--console").arg("series-s"); }
         }
     }
     cmd.current_dir(&cfg.game_data_dir)
@@ -1756,25 +1763,24 @@ fn launch_game(cfg: &Config, proxy: EventLoopProxy<UserEvent>) -> std::io::Resul
         cmd.env(bcenv!("OUTPUT"), &cfg.output_resolution);
         stage(&format!("override: output {}", cfg.output_resolution));
     }
-    if (0.5..=1.0).contains(&cfg.render_scale) {
+    // When upscaler is non-4K (Series-S preset path), the backend owns the
+    // scale + upscaler settings — passing RENDER_SCALE / UPSCALER / FFX_SCALE
+    // alongside is rejected with "the Series S upscaler preset sets the scale".
+    if (0.5..=1.0).contains(&cfg.render_scale) && !upscaler_non_4k {
         cmd.env(bcenv!("RENDER_SCALE"), format!("{:.2}", cfg.render_scale));
         stage(&format!("override: render scale {:.2}", cfg.render_scale));
     }
-    // Series-S internal render path: the one resolution-reducing knob every
-    // backend (V1/V2/V3) understands. Fire it whenever the user asked for a
-    // smaller-than-default output (720p pick, or render-scale below 0.9).
-    // Honors backends that otherwise ignore RENDER_SCALE / OUTPUT entirely.
-    // SKIPPED when the user picked a 4K-variant upscaler — backends reject the
-    // combination (Series-S internal + 4K upscale profile is mutually exclusive).
+    // Series-S internal render path: resolution-reducing knob some backends read.
+    // Fire it whenever the user asked for a smaller-than-default output.
+    // SKIPPED when the user picked a 4K-variant upscaler (incompatible) OR when
+    // the non-4K upscaler path already runs Series-S console mode implicitly.
     let wants_small = cfg.output_resolution == "1280x720"
         || cfg.output_resolution == "1664x936"
         || (cfg.render_scale > 0.0 && cfg.render_scale < 0.9);
     let upscaler_is_4k = cfg.upscaler.contains("-4k-");
-    if wants_small && !upscaler_is_4k {
+    if wants_small && !upscaler_is_4k && !upscaler_non_4k {
         cmd.env(bcenv!("RENDER_S"), "1");
-        stage("override: Series-S internal render path (for backends that ignore render scale)");
-    } else if wants_small && upscaler_is_4k {
-        stage("Series-S render path skipped: your upscaler targets 4K — the two are mutually exclusive on this backend");
+        stage("override: Series-S internal render path");
     }
     if (0.5..=2.0).contains(&cfg.ambient) {
         cmd.env(bcenv!("AMBIENT"), format!("{:.2}", cfg.ambient));
