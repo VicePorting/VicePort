@@ -1212,7 +1212,21 @@ fn launch_game(cfg: &Config, proxy: EventLoopProxy<UserEvent>) -> std::io::Resul
     // with a clear reason instead of letting the translator die a few seconds in.
     stage("preflight: translation layer");
     if cfg.vice_exe.is_empty() || !vice.is_file() {
-        let msg = format!("Vice.exe (Vice translator) not found at {}. Open Settings and set its path, or build it with `rerun the ViceRecompile installer` in the Vice tree.", cfg.vice_exe);
+        // Common cause: upgraded from v1.0.0 and the per-backend exes
+        // (Vice-V<N>.exe) were never placed. Re-running the installer from
+        // the latest GitHub release is the clean fix.
+        let expected = if cfg.vice_exe.is_empty() {
+            format!("Vice-V{}.exe (next to the launcher)", cfg.backend_version)
+        } else {
+            cfg.vice_exe.clone()
+        };
+        let msg = format!(
+            "Compat backend not found at: {}\n\n\
+             This usually means the installer never dropped the backend \
+             exe, or an upgrade left stale files. Re-run the latest \
+             ViceRecompile installer from https://github.com/ViceRecompile/ViceRecompile/releases/latest",
+            expected
+        );
         stage(&msg);
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, msg));
     }
@@ -3335,9 +3349,16 @@ fn backend_exe(version: u32) -> String {
     let entry = backend_entry(version);
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
+            // Preferred: requested version's own exe.
             let p = dir.join(entry.1);
             if p.is_file() { return p.to_string_lossy().into_owned(); }
-            // Last-resort fallback for old installer layouts.
+            // Any other Vice-V<N>.exe present (upgrade race, user asked for
+            // V3 but only V2 landed). Prefer higher numbers = newer backends.
+            for b in BACKENDS.iter().rev() {
+                let alt = dir.join(b.1);
+                if alt.is_file() { return alt.to_string_lossy().into_owned(); }
+            }
+            // Last-resort: pre-v1.0.1 single Vice.exe layout.
             let legacy = dir.join("Vice.exe");
             if legacy.is_file() { return legacy.to_string_lossy().into_owned(); }
         }

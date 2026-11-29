@@ -3,7 +3,7 @@
 ; Output: Output\ViceRecompile-setup.exe
 
 #define AppName        "ViceRecompile"
-#define AppVersion     "1.0.8"
+#define AppVersion     "1.0.9"
 #define AppExe         "ViceRecompile.exe"
 #define AppPublisher   "ViceRecompile"
 #define SourceDir      "release"
@@ -25,6 +25,12 @@ ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#AppExe}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
+; Upgrade safety: on an over-install, close the running launcher first and
+; restart it after. AppMutex matches the launcher's single-instance mutex
+; (see acquire_single_instance_lock in src/main.rs).
+CloseApplications=yes
+RestartApplications=yes
+AppMutex=Local\ViceRecompile.SingleInstance
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -58,6 +64,18 @@ Name: "{autodesktop}\{#AppName}";  Filename: "{app}\{#AppExe}"; IconFilename: "{
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+
+[InstallDelete]
+; Purge pre-v1.0.1 stale backends from users upgrading from v1.0.0:
+; single Vice.exe layout (replaced by Vice-V<N>.exe), and Vice-V4.exe
+; (shipped in v1.0.0 only, removed v1.0.1). Keeps the install dir tidy
+; and stops the launcher's legacy fallback from picking an obsolete exe.
+Type: files; Name: "{app}\Vice.exe"
+Type: files; Name: "{app}\Vice-V4.exe"
+Type: files; Name: "{app}\victory.exe"
+; Stale launcher backups publish.ps1 leaves behind when swapping in-place.
+Type: files; Name: "{app}\ViceRecompile.exe.old_*"
+Type: files; Name: "{app}\ViceRecompile.exe.pending"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{userappdata}\ViceRecompile"
