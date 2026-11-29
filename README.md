@@ -1,4 +1,19 @@
-# ViceRecompile — Launcher Source
+# ViceRecompile
+
+## Just want to play?
+
+**Download the installer from the Releases page:**
+https://github.com/ViceRecompile/ViceRecompile/releases/latest
+
+Run `ViceRecompile-setup.exe` and follow the prompts. That's it.
+Do **not** download this source and try to compile the installer
+yourself — the `.iss` file needs built backend binaries that aren't
+in git. If you see an Inno Setup error like `Source file ... Vice-V1.exe
+does not exist`, you downloaded the wrong thing. Grab the setup.
+
+---
+
+# Launcher Source (maintainers)
 
 The Rust launcher that wraps the Vice compatibility layer. Builds into
 `ViceRecompile.exe` plus the Inno Setup installer.

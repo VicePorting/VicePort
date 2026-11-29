@@ -1,9 +1,20 @@
-; ViceRecompile installer — Inno Setup script.
-; Build: "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+; ViceRecompile installer — Inno Setup script (maintainer-only).
+;
+; !!! END USERS: DO NOT COMPILE THIS FILE !!!
+; Download the prebuilt installer from the Releases page instead:
+;   https://github.com/ViceRecompile/ViceRecompile/releases/latest
+; Compiling this .iss requires a staged `release/` folder with built
+; binaries (Vice-V1/V2/V3.exe, ViceCore.exe, ViceRecompile.exe, etc.)
+; which are build output and not shipped in the git repo.
+;
+; Maintainer build: run publish.ps1 in the RELEASE folder — it handles
+; cargo build + stages the files + runs ISCC for you.
+; Manual build: run `cargo build --release` in the launcher, copy the
+; backend exes into `release/`, then: ISCC installer.iss
 ; Output: Output\ViceRecompile-setup.exe
 
 #define AppName        "ViceRecompile"
-#define AppVersion     "1.0.10"
+#define AppVersion     "1.0.11"
 #define AppExe         "ViceRecompile.exe"
 #define AppPublisher   "ViceRecompile"
 #define SourceDir      "release"
