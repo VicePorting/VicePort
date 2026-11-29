@@ -1070,9 +1070,10 @@ fn compute_status(cfg: &Config) -> Status {
         nvidia_driver: nvidia_driver_version()
             .map(|(a, b)| format!("{a}.{b:02}"))
             .unwrap_or_default(),
-        game_master_exe_present: Path::new(&cfg.game_data_dir)
-            .join("game_scarlett_master.exe")
-            .is_file(),
+        game_master_exe_present: (!cfg.game_exe.is_empty() && Path::new(&cfg.game_exe).is_file())
+            || Path::new(&cfg.game_data_dir)
+                .join("game_scarlett_master.exe")
+                .is_file(),
         gpu_profile: gpu_profile(),
         can_launch: exists,
         version: env!("CARGO_PKG_VERSION").into(),
@@ -1237,9 +1238,20 @@ fn launch_game(cfg: &Config, proxy: EventLoopProxy<UserEvent>) -> std::io::Resul
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, msg));
     }
     stage("preflight: game exe");
-    let game_exe = data.join("game_scarlett_master.exe");
+    // The exe may sit beside the data folder (common CYBERLEEK layout with
+    // .rpf archives under a pack/ subfolder) OR inside it. Honour an explicit
+    // Game executable setting first, fall back to data/game_scarlett_master.exe.
+    let game_exe = if !cfg.game_exe.is_empty() && Path::new(&cfg.game_exe).is_file() {
+        PathBuf::from(&cfg.game_exe)
+    } else {
+        data.join("game_scarlett_master.exe")
+    };
     if !game_exe.is_file() {
-        let msg = format!("game_scarlett_master.exe not found in {}. The game install is incomplete.", data.display());
+        let msg = format!(
+            "game_scarlett_master.exe not found. Looked at:\n  - Game executable setting: {}\n  - {}\\game_scarlett_master.exe\nSet the Game executable path in Settings, or point Game data folder at the folder that contains it.",
+            if cfg.game_exe.is_empty() { "(not set)" } else { cfg.game_exe.as_str() },
+            data.display()
+        );
         stage(&msg);
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, msg));
     }
@@ -1280,7 +1292,13 @@ fn launch_game(cfg: &Config, proxy: EventLoopProxy<UserEvent>) -> std::io::Resul
     // expected old bytes before writing, so it's idempotent and safe across
     // relaunches / reinstalls. A .pre-vice.bak backup is created once.
     stage("preflight: game exe patches");
-    let game_exe_full = data.join("game_scarlett_master.exe");
+    // Same resolution as the preflight check above: honour the explicit
+    // Game executable setting when present, fall back to data/<exe>.
+    let game_exe_full = if !cfg.game_exe.is_empty() && Path::new(&cfg.game_exe).is_file() {
+        PathBuf::from(&cfg.game_exe)
+    } else {
+        data.join("game_scarlett_master.exe")
+    };
     let auto_patch = cfg.auto_patch_safe;
     if cfg.bisection_mode {
         let attempt = cfg.bisection_attempt;
@@ -2226,9 +2244,13 @@ fn run_vice_cache(mode: CacheMode, cfg: Config, cache_state: Arc<Mutex<CacheStat
                    "Game data directory not found. Open Settings and point it at the folder that contains the .rpf archives + game_scarlett_master.exe.");
             return;
         }
-        if !game_dir.join("game_scarlett_master.exe").is_file() {
+        // Pre-cache only needs the data dir; the exe may legitimately live beside
+        // it (CYBERLEEK layout). Honour the explicit Game executable setting too.
+        let exe_present = (!cfg.game_exe.is_empty() && Path::new(&cfg.game_exe).is_file())
+            || game_dir.join("game_scarlett_master.exe").is_file();
+        if !exe_present {
             finish(false, "E_GAME_EXE_MISSING",
-                   "game_scarlett_master.exe not found in the game data folder. The install is incomplete — reverify your copy.");
+                   "game_scarlett_master.exe not found in either the Game executable setting or the Game data folder. Re-check your Settings paths.");
             return;
         }
         // Pre-create the branded cache tree. Vice opens subdirs for append and
