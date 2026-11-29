@@ -586,7 +586,11 @@ struct Config {
     #[serde(default)] game_mode_off: bool,
     /// GitHub repo "owner/name" to poll for updates on startup. Empty = off.
     /// Launcher fetches /releases/latest and compares tag_name to this build.
-    #[serde(default)] update_repo: String,
+    /// Alias of the legacy field above — kept for one more cycle so the serde
+    /// aliases on existing config.json don't panic. Not read anywhere live.
+    #[serde(default, rename = "update_repo", skip_serializing)]
+    #[allow(dead_code)]
+    _update_repo_compat: String,
     /// Once true, the launcher stops probing the primary repo and queries the
     /// fallback only. Set automatically when the fallback's latest release body
     /// contains the sentinel `PRIMARY_REPO_DECOMMISSIONED`. Persisted so users
@@ -736,7 +740,7 @@ impl Default for Config {
             early_textures_ms: 0,
             power_plan_high:   true,   // on by default — small free win
             game_mode_off:     true,   // on by default — Game Mode hurts translation layers
-            update_repo:       DEFAULT_UPDATE_REPO.to_string(),
+            _update_repo_compat: String::new(),
             fallback_only:     false,
             auto_patch_safe:   false,
             bisection_mode:    false,
@@ -827,7 +831,6 @@ struct Status {
     early_textures_ms: u32,
     power_plan_high: bool,
     game_mode_off: bool,
-    update_repo: String,
     auto_patch_safe: bool,
     bisection_mode: bool,
     bisection_attempt: u32,
@@ -999,7 +1002,6 @@ fn compute_status(cfg: &Config) -> Status {
         early_textures_ms: cfg.early_textures_ms,
         power_plan_high: cfg.power_plan_high,
         game_mode_off: cfg.game_mode_off,
-        update_repo: cfg.update_repo.clone(),
         auto_patch_safe: cfg.auto_patch_safe,
         bisection_mode: cfg.bisection_mode,
         bisection_attempt: cfg.bisection_attempt,
@@ -4220,11 +4222,17 @@ fn main() -> wry::Result<()> {
     // build's CARGO_PKG_VERSION.
     #[cfg(windows)]
     {
-        let (primary, fallback_only_flag) = {
+        // Repo identities are compile-time constants, not user-editable config.
+        // Guarantees auto-updates always reach the official channel; the only
+        // runtime state kept is whether the primary has been retired and the
+        // fallback is now serving releases (fallback_only, set automatically
+        // by the PRIMARY_REPO_DECOMMISSIONED sentinel further down).
+        let primary: &str = DEFAULT_UPDATE_REPO;
+        let fallback_only_flag = {
             let c = config.lock().unwrap();
-            (c.update_repo.clone(), c.fallback_only)
+            c.fallback_only
         };
-        if !primary.is_empty() {
+        {
             let update_proxy = proxy.clone();
             let config_for_save = config.clone();
             std::thread::spawn(move || {
@@ -4263,7 +4271,7 @@ fn main() -> wry::Result<()> {
                 let found = if fallback_only_flag {
                     fetch(FALLBACK_UPDATE_REPO)
                 } else {
-                    let p = fetch(&primary);
+                    let p = fetch(primary);
                     let f = fetch(FALLBACK_UPDATE_REPO);
                     // Fallback body always gets the sentinel check first.
                     if let Some(ref fb) = f {

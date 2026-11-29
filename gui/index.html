@@ -681,9 +681,7 @@
           <button class="btn" data-sys="power">Power &amp; sleep</button>
         </div>
         <h3>Updates</h3>
-        <label class="field"><span class="lbl">Update repository on GitHub</span>
-          <input class="mono" id="updateRepoInput" placeholder="owner/repo — leave empty to turn update checks off" spellcheck="false"></label>
-        <p class="hint">Checked once at startup against the repository's latest release. If a newer version exists you're offered the download.</p>
+        <p class="hint">Automatic. Checked once at startup against the official release feed. If a newer version exists you are offered the download. The repository is baked into the build and cannot be redirected — this guarantees updates always reach you even if your config is reset. A backup channel takes over automatically if the primary is ever decommissioned.</p>
       </div>
 
       <div data-pane="tools" hidden>
@@ -799,7 +797,6 @@
     ['landSkipInput', 'land_skip', false], ['pipelineLowestInput', 'pipeline_lowest', false],
     ['cardAwakeInput', 'card_awake', false],
     ['powerPlanInput', 'power_plan_high', false], ['gameModeOffInput', 'game_mode_off', false],
-    ['updateRepoInput', 'update_repo', ''],
     ['autoPatchSafeInput', 'auto_patch_safe', false], ['bisectionModeInput', 'bisection_mode', false],
     ['dstorageIoInput', 'dstorage_io', 'direct'], ['dstorageNativeInput', 'dstorage_native', true],
     ['stabilityModeInput', 'stability_mode', false], ['verboseDiagInput', 'verbose_diagnostics', false],
