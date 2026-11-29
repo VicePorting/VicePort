@@ -844,10 +844,13 @@
       mbi.value = String(s.backend_version || 2);
     }
     // Per-backend UI gating: grey settings the selected backend can't read.
-    // V2 has no pre-cache subcommands; V3 ignores resolution / upscaler / frame-gen envs.
+    // V2 has no shaders/translate/warm subcommands.
+    // V3 (Neptune) has no `shaders` subcommand (renamed to shader-info / warm),
+    // and also ignores resolution / upscaler / frame-gen env vars.
     const UNSUPPORTED_BY_BACKEND = {
       2: ['precacheShadersBtn','precachePipelinesBtn','precacheAllBtn'],
-      3: ['renderScaleInput','outputInput','upscalerInput','fgInput','fgMultInput'],
+      3: ['precacheShadersBtn','precachePipelinesBtn','precacheAllBtn',
+          'renderScaleInput','outputInput','upscalerInput','fgInput','fgMultInput'],
     };
     document.querySelectorAll('.backend-disabled').forEach(e => e.classList.remove('backend-disabled'));
     document.querySelectorAll('[data-backend-locked]').forEach(e => { e.disabled = false; e.removeAttribute('data-backend-locked'); });

@@ -2266,9 +2266,21 @@ fn run_vice_cache(mode: CacheMode, cfg: Config, cache_state: Arc<Mutex<CacheStat
         }
 
         let cache_dir_s = backend_cache_dir(cfg.backend_version);
+        // Shader-scan root: the exe's parent folder when the user set an
+        // explicit Game executable path, else the data folder. CYBERLEEK dumps
+        // put .rpf archives under a pack/ subfolder but the exe (and often
+        // other shader-bearing files) sit in the parent — passing just the
+        // data dir would miss every shader living above it and return 0.
+        let scan_root = if !cfg.game_exe.is_empty() && Path::new(&cfg.game_exe).is_file() {
+            Path::new(&cfg.game_exe).parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|| cfg.game_data_dir.clone())
+        } else {
+            cfg.game_data_dir.clone()
+        };
         if matches!(mode, CacheMode::Shaders | CacheMode::All) {
             progress(0, 0, "step 1/3 — translating every shader…", None);
-            match run_vice_shaders(vice, &cfg.game_data_dir, &cache_dir_s, &progress, cache_state.clone()) {
+            match run_vice_shaders(vice, &scan_root, &cache_dir_s, &progress, cache_state.clone()) {
                 Ok(n) => progress(n, n, &format!("{} shaders translated", n), None),
                 Err((code, msg)) => { finish(false, code, &msg); return; }
             }
@@ -2284,7 +2296,7 @@ fn run_vice_cache(mode: CacheMode, cfg: Config, cache_state: Arc<Mutex<CacheStat
         // whole game, not just scenes the player's reached.
         if matches!(mode, CacheMode::All) {
             progress(0, 0, "step 2/3 — pre-compiling every shader in the NVIDIA driver (longest step)…", None);
-            if let Err((code, msg)) = run_vice_sweep(vice, &cfg.game_data_dir, &cache_dir_s, &progress, cache_state.clone()) {
+            if let Err((code, msg)) = run_vice_sweep(vice, &scan_root, &cache_dir_s, &progress, cache_state.clone()) {
                 finish(false, code, &msg); return;
             }
         }
