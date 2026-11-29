@@ -293,17 +293,23 @@
     background: var(--bg); transition: opacity .4s ease, visibility .4s ease;
   }
   #bootOverlay.gone { opacity: 0; visibility: hidden; }
-  #bootOverlay img { width: 112px; height: 112px; border-radius: 22px; object-fit: cover; box-shadow: 0 0 0 1px var(--line-2), 0 30px 80px rgba(0,0,0,.6); animation: breathe 2.4s ease-in-out infinite; }
+  #bootOverlay img, #updateOverlay img { width: 112px; height: 112px; border-radius: 22px; object-fit: cover; box-shadow: 0 0 0 1px var(--line-2), 0 30px 80px rgba(0,0,0,.6); animation: breathe 2.4s ease-in-out infinite; }
   @keyframes breathe { 50% { transform: scale(1.03); filter: brightness(1.15); } }
-  #bootOverlay .word { font-size: 18px; }
-  #bootOverlay .track { width: 260px; height: 3px; }
-  #bootText { font: 12px var(--mono); color: var(--faint); }
+  #bootOverlay .word, #updateOverlay .word { font-size: 18px; }
+  #bootOverlay .track, #updateOverlay .track { width: 260px; height: 3px; }
+  #bootText, #updateText { font: 12px var(--mono); color: var(--faint); }
+  #updateOverlay {
+    position: fixed; inset: 0; z-index: 101; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+    background: var(--bg);
+  }
+  #updateOverlay.show { display: flex; }
 
   /* ── Smaller windows ────────────────────────────────────────────────── */
   @media (max-width: 1180px) { .stage { grid-template-columns: minmax(0, 1fr) 330px; gap: 18px; padding: 16px 18px; } .row select { max-width: 170px; } }
   @media (max-height: 700px) { .lede { display: none; } h1 { font-size: clamp(34px, 4.6vw, 60px); } .go { margin-top: 16px; } }
-  .backend-disabled { opacity: .4; pointer-events: none; filter: grayscale(.5); position: relative; }
-  .backend-disabled::after { content: ' (not available on this backend)'; color: #777; font-size: 10px; font-style: italic; margin-left: 6px; }
+  /* Greyed-but-reason-on-hover styling: no inline text (used to overflow buttons). */
+  .backend-disabled { opacity: .4; pointer-events: none; filter: grayscale(.5); position: relative; cursor: not-allowed; }
+  .backend-disabled::after { content: '(unavailable)'; position: absolute; right: 8px; top: 50%; transform: translateY(-50%); color: #777; font-size: 9.5px; font-style: italic; letter-spacing: .04em; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -313,6 +319,13 @@
   <div class="word">VICE<b>RECOMPILE</b></div>
   <div class="track"><div class="bar indeterminate"></div></div>
   <div id="bootText">Checking your setup…</div>
+</div>
+<div id="updateOverlay" style="display:none">
+  <img src="hero.png" onerror="this.onerror=null;this.src='../ViceRecompile_hero.png'" alt="">
+  <div class="word">VICE<b>RECOMPILE</b></div>
+  <div class="track"><div class="bar indeterminate"></div></div>
+  <div id="updateText">Updating…</div>
+  <div id="updateSub" style="font-size:11px;color:#888;letter-spacing:.12em;text-transform:uppercase;margin-top:4px">Do not close the launcher</div>
 </div>
 
 <div class="bg" aria-hidden="true"><div class="bg-img"></div></div>
@@ -857,6 +870,7 @@
     (UNSUPPORTED_BY_BACKEND[s.backend_version] || []).forEach(id => {
       const node = el(id); if (!node) return;
       node.disabled = true; node.setAttribute('data-backend-locked','1');
+      node.title = 'Not available on this backend';
       (node.closest('label') || node.closest('.row') || node).classList.add('backend-disabled');
     });
 
@@ -868,7 +882,9 @@
     const lowDisk = typeof s.cache_free_gb === 'number' && s.cache_free_gb < 20;
     const incomplete = !!(s.game_data_dir && s.game_data_dir_exists && !s.game_master_exe_present);
     const hagsOff = s.hags_enabled === false && !isDismissed('hags');
-    const noPrecache = !s.precache_completed && !isDismissed('precache');
+    // V2 (AnyXboxX) auto-warms on first play; manual pre-cache not applicable
+    // and the three buttons are greyed, so the "not pre-cached" nag is noise.
+    const noPrecache = !s.precache_completed && !isDismissed('precache') && s.backend_version !== 2;
 
     show('hagsWarning', hagsOff);
     show('lowRamWarning', lowRam);            el('freeRamGb').textContent = s.free_ram_gb ?? '?';
@@ -1066,10 +1082,21 @@
       ? 'Download and install it now? The launcher closes and reopens.'
       : 'Open the release page to download it?');
     if (!await ask('Update available', body, canInstall ? 'Install update' : 'Open release page')) return;
-    if (canInstall) { say('downloading update…'); call('applyUpdate', r.install_url); }
-    else call('openUrl', r.url);
+    if (canInstall) {
+      say('downloading update…');
+      const uo = el('updateOverlay');
+      if (uo) {
+        el('updateText').textContent = `Updating to ${r.tag}…`;
+        uo.classList.add('show');
+      }
+      call('applyUpdate', r.install_url);
+    } else call('openUrl', r.url);
   };
-  window.onUpdateFailed = (r) => say(`✕ update failed: ${r.msg} — try again later`);
+  window.onUpdateFailed = (r) => {
+    const uo = el('updateOverlay');
+    if (uo) uo.classList.remove('show');
+    say(`✕ update failed: ${r.msg} — try again later`);
+  };
 
   // --- pre-cache -----------------------------------------------------
   const KIND_NAME = { shaders: 'shaders', pipelines: 'pipelines', sweep: 'whole-game shaders', all: 'everything' };
