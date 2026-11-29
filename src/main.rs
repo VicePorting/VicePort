@@ -2280,7 +2280,7 @@ fn run_vice_cache(mode: CacheMode, cfg: Config, cache_state: Arc<Mutex<CacheStat
         };
         if matches!(mode, CacheMode::Shaders | CacheMode::All) {
             progress(0, 0, "step 1/3 — translating every shader…", None);
-            match run_vice_shaders(vice, &scan_root, &cache_dir_s, &progress, cache_state.clone()) {
+            match run_vice_shaders(vice, &scan_root, &cache_dir_s, cfg.backend_version, &progress, cache_state.clone()) {
                 Ok(n) => progress(n, n, &format!("{} shaders translated", n), None),
                 Err((code, msg)) => { finish(false, code, &msg); return; }
             }
@@ -2302,7 +2302,7 @@ fn run_vice_cache(mode: CacheMode, cfg: Config, cache_state: Arc<Mutex<CacheStat
         }
 
         progress(0, 0, "step 3/3 — warming pipelines from your play log…", None);
-        match run_vice_pipelines(vice, &cfg.game_data_dir, &cache_dir_s, &progress, cache_state.clone()) {
+        match run_vice_pipelines(vice, &cfg.game_data_dir, &cache_dir_s, cfg.backend_version, &progress, cache_state.clone()) {
             Ok(n) => {
                 let msg = if n == 0 {
                     if matches!(mode, CacheMode::All) {
@@ -2415,6 +2415,7 @@ fn run_vice_shaders(
     vice: &Path,
     game_dir: &str,
     cache_dir: &str,
+    version: u32,
     progress: &dyn Fn(u64, u64, &str, Option<u64>),
     cache_state: Arc<Mutex<CacheStatus>>,
 ) -> Result<u64, (&'static str, String)> {
@@ -2424,7 +2425,11 @@ fn run_vice_shaders(
     // publishes a progress-with-total emitter we can parse instead.
     const SHADERS_TOTAL_HINT: u64 = 25963;
     let mut cmd = Command::new(vice);
-    cmd.arg("shaders").arg(game_dir)
+    // Backend-specific subcommand: V3 (Neptune) renamed `shaders` to `translate`
+    // (with no --pipelines flag = translation only, same effect).
+    if version == 3 { cmd.arg("translate").arg(game_dir); }
+    else { cmd.arg("shaders").arg(game_dir); }
+    cmd
         .env(bcenv!("GAME_DIR"), game_dir)
         .env(bcenv!("CACHE_DIR"), cache_dir)
         .env(bcenv!("DATA_DIR"),  vice_data_dir())
@@ -2501,13 +2506,18 @@ fn run_vice_pipelines(
     vice: &Path,
     game_dir: &str,
     cache_dir: &str,
+    version: u32,
     progress: &dyn Fn(u64, u64, &str, Option<u64>),
     cache_state: Arc<Mutex<CacheStatus>>,
 ) -> Result<u64, (&'static str, String)> {
     use std::io::{BufRead, BufReader};
     #[cfg(windows)] use std::os::windows::process::CommandExt;
     let mut cmd = Command::new(vice);
-    cmd.arg("warm").arg("--used")
+    // V3 (Neptune) warm takes a path (no --used flag); V1/V2 warm --used uses
+    // the pipeline-book log from prior play sessions.
+    if version == 3 { cmd.arg("warm").arg(game_dir); }
+    else { cmd.arg("warm").arg("--used"); }
+    cmd
         .env(bcenv!("GAME_DIR"), game_dir)
         .env(bcenv!("CACHE_DIR"), cache_dir)
         .env(bcenv!("DATA_DIR"),  vice_data_dir())
