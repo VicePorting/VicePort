@@ -591,6 +591,15 @@ struct Config {
     #[serde(default, rename = "update_repo", skip_serializing)]
     #[allow(dead_code)]
     _update_repo_compat: String,
+    /// Dynamic repo overrides: either channel can tell the launcher that the
+    /// real primary / backup has moved by shipping a release body containing
+    /// "PRIMARY_REPO = owner/name" or "BACKUP_REPO = owner/name". Launcher
+    /// persists the override, subsequent checks hit the new address directly.
+    /// Reset with "RESET_PRIMARY_REPO" / "RESET_BACKUP_REPO" sentinels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    override_primary_repo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    override_backup_repo: Option<String>,
     /// Once true, the launcher stops probing the primary repo and queries the
     /// fallback only. Set automatically when the fallback's latest release body
     /// contains the sentinel `PRIMARY_REPO_DECOMMISSIONED`. Persisted so users
@@ -741,6 +750,8 @@ impl Default for Config {
             power_plan_high:   true,   // on by default — small free win
             game_mode_off:     true,   // on by default — Game Mode hurts translation layers
             _update_repo_compat: String::new(),
+            override_primary_repo: None,
+            override_backup_repo:  None,
             fallback_only:     false,
             auto_patch_safe:   false,
             bisection_mode:    false,
@@ -4222,15 +4233,16 @@ fn main() -> wry::Result<()> {
     // build's CARGO_PKG_VERSION.
     #[cfg(windows)]
     {
-        // Repo identities are compile-time constants, not user-editable config.
-        // Guarantees auto-updates always reach the official channel; the only
-        // runtime state kept is whether the primary has been retired and the
-        // fallback is now serving releases (fallback_only, set automatically
-        // by the PRIMARY_REPO_DECOMMISSIONED sentinel further down).
-        let primary: &str = DEFAULT_UPDATE_REPO;
-        let fallback_only_flag = {
+        // Repo identities start as compile-time constants and can be redirected
+        // at runtime only by a sentinel in a release body (PRIMARY_REPO = X/Y,
+        // BACKUP_REPO = X/Y). Overrides persist to config.json.
+        let (primary, backup, fallback_only_flag) = {
             let c = config.lock().unwrap();
-            c.fallback_only
+            (
+                c.override_primary_repo.clone().unwrap_or_else(|| DEFAULT_UPDATE_REPO.to_string()),
+                c.override_backup_repo.clone().unwrap_or_else(|| FALLBACK_UPDATE_REPO.to_string()),
+                c.fallback_only,
+            )
         };
         {
             let update_proxy = proxy.clone();
@@ -4268,19 +4280,58 @@ fn main() -> wry::Result<()> {
                 };
                 // Pick whichever repo has the newer tag. Fallback can therefore
                 // override an older primary just by shipping a higher version.
-                let found = if fallback_only_flag {
-                    fetch(FALLBACK_UPDATE_REPO)
-                } else {
-                    let p = fetch(primary);
-                    let f = fetch(FALLBACK_UPDATE_REPO);
-                    // Fallback body always gets the sentinel check first.
-                    if let Some(ref fb) = f {
-                        if fb.3.contains("PRIMARY_REPO_DECOMMISSIONED") {
-                            let mut c = config_for_save.lock().unwrap();
-                            c.fallback_only = true;
-                            let _ = c.save();
+                // Scan a release-body for the override sentinels. Format:
+                //   PRIMARY_REPO = owner/name   (backup announces new primary)
+                //   BACKUP_REPO  = owner/name   (primary announces new backup)
+                //   RESET_PRIMARY_REPO          (clear override, back to const)
+                //   RESET_BACKUP_REPO           (clear override, back to const)
+                //   PRIMARY_REPO_DECOMMISSIONED (lock to backup-only)
+                let apply_sentinels = |body: &str| {
+                    let mut c = config_for_save.lock().unwrap();
+                    let mut dirty = false;
+                    let find_sentinel = |key: &str| -> Option<String> {
+                        for line in body.lines() {
+                            let t = line.trim();
+                            if let Some(rest) = t.strip_prefix(key) {
+                                let r = rest.trim_start_matches(|c: char| c == '=' || c.is_whitespace());
+                                let r = r.trim();
+                                let valid = !r.is_empty() && r.contains('/') &&
+                                    r.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c));
+                                if valid { return Some(r.to_string()); }
+                            }
+                        }
+                        None
+                    };
+                    if let Some(new_primary) = find_sentinel("PRIMARY_REPO") {
+                        if c.override_primary_repo.as_deref() != Some(new_primary.as_str()) {
+                            c.override_primary_repo = Some(new_primary); dirty = true;
                         }
                     }
+                    if let Some(new_backup) = find_sentinel("BACKUP_REPO") {
+                        if c.override_backup_repo.as_deref() != Some(new_backup.as_str()) {
+                            c.override_backup_repo = Some(new_backup); dirty = true;
+                        }
+                    }
+                    if body.contains("RESET_PRIMARY_REPO") && c.override_primary_repo.is_some() {
+                        c.override_primary_repo = None; dirty = true;
+                    }
+                    if body.contains("RESET_BACKUP_REPO") && c.override_backup_repo.is_some() {
+                        c.override_backup_repo = None; dirty = true;
+                    }
+                    if body.contains("PRIMARY_REPO_DECOMMISSIONED") && !c.fallback_only {
+                        c.fallback_only = true; dirty = true;
+                    }
+                    if dirty { let _ = c.save(); }
+                };
+                let found = if fallback_only_flag {
+                    let b = fetch(&backup);
+                    if let Some(ref fb) = b { apply_sentinels(&fb.3); }
+                    b
+                } else {
+                    let p = fetch(&primary);
+                    let f = fetch(&backup);
+                    if let Some(ref pr) = p { apply_sentinels(&pr.3); }
+                    if let Some(ref fb) = f { apply_sentinels(&fb.3); }
                     match (p, f) {
                         (Some(p), Some(f)) => Some(if cmp(&f.0, &p.0) == std::cmp::Ordering::Greater { f } else { p }),
                         (p, f) => p.or(f),

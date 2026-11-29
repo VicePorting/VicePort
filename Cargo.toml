@@ -1,6 +1,6 @@
 [package]
 name = "gtavi_launcher"
-version = "1.0.7"
+version = "1.0.8"
 edition = "2021"
 description = "ViceRecompile — Xbox-to-PC compatibility launcher"
 
