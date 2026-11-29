@@ -18,17 +18,17 @@ static JOB: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new
 /// installer). Empty string = auto-update disabled unless the user fills in
 /// a repo in Settings. Set this to your Discord-hosted release repo before
 /// building the public installer.
-const DEFAULT_UPDATE_REPO: &str = "Wisp-Official/ViceRecompile";
+const DEFAULT_UPDATE_REPO: &str = "ViceRecompile/ViceRecompile";
 /// Fallback repo used when the primary returns no usable release (deleted,
 /// DMCA'd, rate-limited, offline).
-const FALLBACK_UPDATE_REPO: &str = "Wisp-Official/ViceRecompileBackup";
+const FALLBACK_UPDATE_REPO: &str = "ViceRecompile/ViceRecompileBackup";
 /// Live patch-signature feed: a JSON file in the release repo listing
 /// (prefix, new, suffix) triples per build. Fetched at launcher startup
 /// so new builds get covered without a launcher reinstall. Bundled
 /// signatures in GAME_PATCHES are always applied too; the fetched set
 /// just adds to the pool.
 const SIGNATURES_URL: &str =
-    "https://raw.githubusercontent.com/Wisp-Official/ViceRecompile/main/signatures.json";
+    "https://raw.githubusercontent.com/ViceRecompile/ViceRecompile/main/signatures.json";
 /// Fetched patch table, populated once by the signature-fetch background
 /// thread at startup. None = fetch failed or hasn't finished; the patcher
 /// falls through to the bundled GAME_PATCHES in that case.
