@@ -377,6 +377,385 @@ fn gpu_vendor() -> &'static str {
 }
 
 /// Match the user's GPU to one of the compat backend's documented tuning profiles.
+// ──────────────────────────────────────────────────────────────────────────
+// Hardware profile catalogue (v1.1.0)
+//
+// Three separate pickers in Settings — GPU / CPU / RAM — each with a tuned
+// Settings override set. A hw profile knows:
+//   - the Setting fields it writes (render_scale, output_resolution, threads,
+//     upscaler, ram ceiling, stability flags, etc.)
+//   - an estimated fps per backend (V1/V2/V3), shown live as the user
+//     changes pickers so they can preview what a different build would get.
+// On "Apply" the merged overrides from the three picked profiles land in
+// Config and the launcher writes them like any other Settings change.
+// `name` is the UI label and the string persisted in Config.
+// Add a new entry to grow the catalogue; empty fields = "leave default".
+// ──────────────────────────────────────────────────────────────────────────
+
+#[derive(Clone, Copy)]
+struct GpuHw {
+    name: &'static str,
+    vram_mb: u32,
+    render_scale: f32,       // 0 = leave default
+    output: &'static str,    // "" = leave default
+    upscaler: &'static str,
+    pipeline_wait: &'static str,
+    ray_tracing: bool,
+    stability_mode: bool,
+    est_fps: [u32; 3],       // [V1, V2, V3]
+}
+
+#[derive(Clone, Copy)]
+struct CpuHw {
+    name: &'static str,
+    thin_threads: u32,
+    under_threads: u32,
+    land_threads: u32,
+    map_threads: u32,
+    pipeline_workers: u32,
+    async_submit: bool,
+    late_wait: bool,
+}
+
+#[derive(Clone, Copy)]
+struct RamHw {
+    name: &'static str,      // e.g. "16 GB DDR4"
+    gb: u32,
+    working_set_mb: u32,     // 0 = leave default
+    inplace: u32,
+    window_kb: u32,
+    levels_on_demand: bool,
+}
+
+// Hand-tuned entries sit at the top and win exact-name lookups; the rest are
+// best-effort (formula-derived tuning with tier-based fps estimates).
+const HW_GPUS: &[GpuHw] = &[
+    // Hand-tuned
+    GpuHw { name: "NVIDIA GeForce RTX 3050", vram_mb: 8192, render_scale: 0.75, output: "1664x936", upscaler: "dlss-balanced", pipeline_wait: "balanced", ray_tracing: false, stability_mode: true, est_fps: [10, 18, 12] },
+    // NVIDIA
+    GpuHw { name: "NVIDIA GeForce GTX 1050 2GB", vram_mb: 2048, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "NVIDIA GeForce GTX 1050 3GB", vram_mb: 3072, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "NVIDIA GeForce GTX 1050 Ti", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "NVIDIA GeForce GTX 1060 3GB", vram_mb: 3072, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "NVIDIA GeForce GTX 1060 6GB", vram_mb: 6144, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "NVIDIA GeForce GTX 1070", vram_mb: 8192, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "NVIDIA GeForce GTX 1070 Ti", vram_mb: 8192, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "NVIDIA GeForce GTX 1080", vram_mb: 8192, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "NVIDIA GeForce GTX 1080 Ti", vram_mb: 11264, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "NVIDIA GeForce GTX 1630", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "NVIDIA GeForce GTX 1650", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "NVIDIA GeForce GTX 1650 Super", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "NVIDIA GeForce GTX 1660", vram_mb: 6144, render_scale: 0.65, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [4, 9, 5] },
+    GpuHw { name: "NVIDIA GeForce GTX 1660 Super", vram_mb: 6144, render_scale: 0.65, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [4, 9, 5] },
+    GpuHw { name: "NVIDIA GeForce GTX 1660 Ti", vram_mb: 6144, render_scale: 0.65, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [4, 9, 5] },
+    GpuHw { name: "NVIDIA GeForce RTX 2060", vram_mb: 6144, render_scale: 0.65, output: "", upscaler: "dlss-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [4, 9, 5] },
+    GpuHw { name: "NVIDIA GeForce RTX 2060 Super", vram_mb: 8192, render_scale: 0.65, output: "", upscaler: "dlss-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [4, 9, 5] },
+    GpuHw { name: "NVIDIA GeForce RTX 2070", vram_mb: 8192, render_scale: 0.75, output: "", upscaler: "dlss-balanced", pipeline_wait: "balanced", ray_tracing: false, stability_mode: true, est_fps: [7, 14, 9] },
+    GpuHw { name: "NVIDIA GeForce RTX 2070 Super", vram_mb: 8192, render_scale: 0.75, output: "", upscaler: "dlss-balanced", pipeline_wait: "balanced", ray_tracing: false, stability_mode: true, est_fps: [7, 14, 9] },
+    GpuHw { name: "NVIDIA GeForce RTX 2080", vram_mb: 8192, render_scale: 0.85, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [10, 18, 13] },
+    GpuHw { name: "NVIDIA GeForce RTX 2080 Super", vram_mb: 8192, render_scale: 0.85, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [10, 18, 13] },
+    GpuHw { name: "NVIDIA GeForce RTX 2080 Ti", vram_mb: 11264, render_scale: 0.85, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [10, 18, 13] },
+    GpuHw { name: "NVIDIA GeForce RTX 3050 6GB", vram_mb: 6144, render_scale: 0.65, output: "", upscaler: "dlss-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [4, 9, 5] },
+    GpuHw { name: "NVIDIA GeForce RTX 3050 8GB", vram_mb: 8192, render_scale: 0.65, output: "", upscaler: "dlss-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [4, 9, 5] },
+    GpuHw { name: "NVIDIA GeForce RTX 3060 8GB", vram_mb: 8192, render_scale: 0.75, output: "", upscaler: "dlss-balanced", pipeline_wait: "balanced", ray_tracing: false, stability_mode: true, est_fps: [7, 14, 9] },
+    GpuHw { name: "NVIDIA GeForce RTX 3060 12GB", vram_mb: 12288, render_scale: 0.75, output: "", upscaler: "dlss-balanced", pipeline_wait: "balanced", ray_tracing: false, stability_mode: true, est_fps: [7, 14, 9] },
+    GpuHw { name: "NVIDIA GeForce RTX 3060 Ti", vram_mb: 8192, render_scale: 0.85, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [10, 18, 13] },
+    GpuHw { name: "NVIDIA GeForce RTX 3070", vram_mb: 8192, render_scale: 0.85, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [10, 18, 13] },
+    GpuHw { name: "NVIDIA GeForce RTX 3070 Ti", vram_mb: 8192, render_scale: 0.85, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [10, 18, 13] },
+    GpuHw { name: "NVIDIA GeForce RTX 3080 10GB", vram_mb: 10240, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [20, 35, 25] },
+    GpuHw { name: "NVIDIA GeForce RTX 3080 12GB", vram_mb: 12288, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [20, 35, 25] },
+    GpuHw { name: "NVIDIA GeForce RTX 3080 Ti", vram_mb: 12288, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [20, 35, 25] },
+    GpuHw { name: "NVIDIA GeForce RTX 3090", vram_mb: 24576, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [20, 35, 25] },
+    GpuHw { name: "NVIDIA GeForce RTX 3090 Ti", vram_mb: 24576, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [20, 35, 25] },
+    GpuHw { name: "NVIDIA GeForce RTX 4060 8GB", vram_mb: 8192, render_scale: 0.85, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [10, 18, 13] },
+    GpuHw { name: "NVIDIA GeForce RTX 4060 Ti 8GB", vram_mb: 8192, render_scale: 0.85, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [10, 18, 13] },
+    GpuHw { name: "NVIDIA GeForce RTX 4060 Ti 16GB", vram_mb: 16384, render_scale: 0.9, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: true, stability_mode: false, est_fps: [15, 25, 18] },
+    GpuHw { name: "NVIDIA GeForce RTX 4070", vram_mb: 12288, render_scale: 0.9, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: true, stability_mode: false, est_fps: [15, 25, 18] },
+    GpuHw { name: "NVIDIA GeForce RTX 4070 Super", vram_mb: 12288, render_scale: 0.9, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: true, stability_mode: false, est_fps: [15, 25, 18] },
+    GpuHw { name: "NVIDIA GeForce RTX 4070 Ti", vram_mb: 12288, render_scale: 0.9, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: true, stability_mode: false, est_fps: [15, 25, 18] },
+    GpuHw { name: "NVIDIA GeForce RTX 4070 Ti Super", vram_mb: 16384, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [20, 35, 25] },
+    GpuHw { name: "NVIDIA GeForce RTX 4080", vram_mb: 16384, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [20, 35, 25] },
+    GpuHw { name: "NVIDIA GeForce RTX 4080 Super", vram_mb: 16384, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [20, 35, 25] },
+    GpuHw { name: "NVIDIA GeForce RTX 4090", vram_mb: 24576, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [30, 55, 40] },
+    GpuHw { name: "NVIDIA GeForce RTX 5060", vram_mb: 8192, render_scale: 0.75, output: "", upscaler: "dlss-balanced", pipeline_wait: "balanced", ray_tracing: false, stability_mode: true, est_fps: [7, 14, 9] },
+    GpuHw { name: "NVIDIA GeForce RTX 5060 Ti 8GB", vram_mb: 8192, render_scale: 0.85, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [10, 18, 13] },
+    GpuHw { name: "NVIDIA GeForce RTX 5060 Ti 16GB", vram_mb: 16384, render_scale: 0.85, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [10, 18, 13] },
+    GpuHw { name: "NVIDIA GeForce RTX 5070", vram_mb: 12288, render_scale: 0.9, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: true, stability_mode: false, est_fps: [15, 25, 18] },
+    GpuHw { name: "NVIDIA GeForce RTX 5070 Ti", vram_mb: 16384, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [20, 35, 25] },
+    GpuHw { name: "NVIDIA GeForce RTX 5080", vram_mb: 16384, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [20, 35, 25] },
+    GpuHw { name: "NVIDIA GeForce RTX 5090", vram_mb: 32768, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [30, 55, 40] },
+    GpuHw { name: "NVIDIA GeForce GTX 1650 Mobile 4GB", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 2, 1] },
+    GpuHw { name: "NVIDIA GeForce RTX 2060 Mobile 6GB", vram_mb: 6144, render_scale: 0.65, output: "", upscaler: "dlss-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [3, 6, 4] },
+    GpuHw { name: "NVIDIA GeForce RTX 3050 Mobile 4GB", vram_mb: 4096, render_scale: 0.65, output: "", upscaler: "dlss-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [3, 6, 4] },
+    GpuHw { name: "NVIDIA GeForce RTX 3060 Mobile 6GB", vram_mb: 6144, render_scale: 0.75, output: "", upscaler: "dlss-balanced", pipeline_wait: "balanced", ray_tracing: false, stability_mode: true, est_fps: [5, 10, 6] },
+    GpuHw { name: "NVIDIA GeForce RTX 3070 Mobile 8GB", vram_mb: 8192, render_scale: 0.85, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [7, 13, 9] },
+    GpuHw { name: "NVIDIA GeForce RTX 3080 Mobile 8GB", vram_mb: 8192, render_scale: 0.85, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [7, 13, 9] },
+    GpuHw { name: "NVIDIA GeForce RTX 3080 Ti Mobile 16GB", vram_mb: 16384, render_scale: 0.9, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: true, stability_mode: false, est_fps: [11, 18, 13] },
+    GpuHw { name: "NVIDIA GeForce RTX 4050 Mobile 6GB", vram_mb: 6144, render_scale: 0.65, output: "", upscaler: "dlss-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [3, 6, 4] },
+    GpuHw { name: "NVIDIA GeForce RTX 4060 Mobile 8GB", vram_mb: 8192, render_scale: 0.85, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [7, 13, 9] },
+    GpuHw { name: "NVIDIA GeForce RTX 4070 Mobile 8GB", vram_mb: 8192, render_scale: 0.9, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: true, stability_mode: false, est_fps: [11, 18, 13] },
+    GpuHw { name: "NVIDIA GeForce RTX 4080 Mobile 12GB", vram_mb: 12288, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [14, 25, 18] },
+    GpuHw { name: "NVIDIA GeForce RTX 4090 Mobile 16GB", vram_mb: 16384, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [21, 39, 28] },
+    GpuHw { name: "NVIDIA GeForce RTX 5070 Mobile 8GB", vram_mb: 8192, render_scale: 0.9, output: "", upscaler: "dlss-quality", pipeline_wait: "balanced", ray_tracing: true, stability_mode: false, est_fps: [11, 18, 13] },
+    GpuHw { name: "NVIDIA GeForce RTX 5080 Mobile 16GB", vram_mb: 16384, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [14, 25, 18] },
+    GpuHw { name: "NVIDIA GeForce RTX 5090 Mobile 24GB", vram_mb: 24576, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [21, 39, 28] },
+    // AMD
+    GpuHw { name: "AMD Radeon RX 570", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [0, 0, 0] },
+    GpuHw { name: "AMD Radeon RX 580 4GB", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [0, 0, 0] },
+    GpuHw { name: "AMD Radeon RX 580 8GB", vram_mb: 8192, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [0, 0, 0] },
+    GpuHw { name: "AMD Radeon RX 590", vram_mb: 8192, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [0, 0, 0] },
+    GpuHw { name: "AMD Radeon RX Vega 56", vram_mb: 8192, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "AMD Radeon RX Vega 64", vram_mb: 8192, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "AMD Radeon RX 5500 XT 4GB", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "AMD Radeon RX 5500 XT 8GB", vram_mb: 8192, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "AMD Radeon RX 5600 XT", vram_mb: 6144, render_scale: 0.65, output: "", upscaler: "fsr-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [4, 8, 5] },
+    GpuHw { name: "AMD Radeon RX 5700", vram_mb: 8192, render_scale: 0.65, output: "", upscaler: "fsr-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [4, 8, 5] },
+    GpuHw { name: "AMD Radeon RX 5700 XT", vram_mb: 8192, render_scale: 0.75, output: "", upscaler: "fsr-balanced", pipeline_wait: "balanced", ray_tracing: false, stability_mode: true, est_fps: [6, 12, 8] },
+    GpuHw { name: "AMD Radeon RX 6400", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "AMD Radeon RX 6500 XT", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "AMD Radeon RX 6600", vram_mb: 8192, render_scale: 0.65, output: "", upscaler: "fsr-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [4, 8, 5] },
+    GpuHw { name: "AMD Radeon RX 6600 XT", vram_mb: 8192, render_scale: 0.65, output: "", upscaler: "fsr-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [4, 8, 5] },
+    GpuHw { name: "AMD Radeon RX 6650 XT", vram_mb: 8192, render_scale: 0.75, output: "", upscaler: "fsr-balanced", pipeline_wait: "balanced", ray_tracing: false, stability_mode: true, est_fps: [6, 12, 8] },
+    GpuHw { name: "AMD Radeon RX 6700", vram_mb: 10240, render_scale: 0.75, output: "", upscaler: "fsr-balanced", pipeline_wait: "balanced", ray_tracing: false, stability_mode: true, est_fps: [6, 12, 8] },
+    GpuHw { name: "AMD Radeon RX 6700 XT", vram_mb: 12288, render_scale: 0.85, output: "", upscaler: "fsr-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [9, 16, 11] },
+    GpuHw { name: "AMD Radeon RX 6750 XT", vram_mb: 12288, render_scale: 0.85, output: "", upscaler: "fsr-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [9, 16, 11] },
+    GpuHw { name: "AMD Radeon RX 6800", vram_mb: 16384, render_scale: 0.9, output: "", upscaler: "fsr-quality", pipeline_wait: "balanced", ray_tracing: true, stability_mode: false, est_fps: [13, 22, 16] },
+    GpuHw { name: "AMD Radeon RX 6800 XT", vram_mb: 16384, render_scale: 1.0, output: "", upscaler: "fsr-quality", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [18, 30, 22] },
+    GpuHw { name: "AMD Radeon RX 6900 XT", vram_mb: 16384, render_scale: 1.0, output: "", upscaler: "fsr-quality", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [18, 30, 22] },
+    GpuHw { name: "AMD Radeon RX 6950 XT", vram_mb: 16384, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [25, 45, 35] },
+    GpuHw { name: "AMD Radeon RX 7600", vram_mb: 8192, render_scale: 0.65, output: "", upscaler: "fsr-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [4, 8, 5] },
+    GpuHw { name: "AMD Radeon RX 7600 XT", vram_mb: 16384, render_scale: 0.75, output: "", upscaler: "fsr-balanced", pipeline_wait: "balanced", ray_tracing: false, stability_mode: true, est_fps: [6, 12, 8] },
+    GpuHw { name: "AMD Radeon RX 7700 XT", vram_mb: 12288, render_scale: 0.85, output: "", upscaler: "fsr-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [9, 16, 11] },
+    GpuHw { name: "AMD Radeon RX 7800 XT", vram_mb: 16384, render_scale: 0.9, output: "", upscaler: "fsr-quality", pipeline_wait: "balanced", ray_tracing: true, stability_mode: false, est_fps: [13, 22, 16] },
+    GpuHw { name: "AMD Radeon RX 7900 GRE", vram_mb: 16384, render_scale: 1.0, output: "", upscaler: "fsr-quality", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [18, 30, 22] },
+    GpuHw { name: "AMD Radeon RX 7900 XT", vram_mb: 20480, render_scale: 1.0, output: "", upscaler: "fsr-quality", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [18, 30, 22] },
+    GpuHw { name: "AMD Radeon RX 7900 XTX", vram_mb: 24576, render_scale: 1.0, output: "", upscaler: "", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [25, 45, 35] },
+    GpuHw { name: "AMD Radeon RX 9060 XT", vram_mb: 16384, render_scale: 0.85, output: "", upscaler: "fsr-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: false, est_fps: [9, 16, 11] },
+    GpuHw { name: "AMD Radeon RX 9070", vram_mb: 16384, render_scale: 0.9, output: "", upscaler: "fsr-quality", pipeline_wait: "balanced", ray_tracing: true, stability_mode: false, est_fps: [13, 22, 16] },
+    GpuHw { name: "AMD Radeon RX 9070 XT", vram_mb: 16384, render_scale: 1.0, output: "", upscaler: "fsr-quality", pipeline_wait: "quality", ray_tracing: true, stability_mode: false, est_fps: [18, 30, 22] },
+    GpuHw { name: "AMD Radeon 680M", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "fsr-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 2, 1] },
+    GpuHw { name: "AMD Radeon 780M", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "fsr-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 2, 1] },
+    GpuHw { name: "AMD Radeon 890M", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "fsr-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 2, 1] },
+    // Intel
+    GpuHw { name: "Intel Arc A770 16GB", vram_mb: 16384, render_scale: 0.85, output: "", upscaler: "fsr-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: true, est_fps: [6, 12, 8] },
+    GpuHw { name: "Intel Arc A770 8GB", vram_mb: 8192, render_scale: 0.85, output: "", upscaler: "fsr-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: true, est_fps: [6, 12, 8] },
+    GpuHw { name: "Intel Arc A750 8GB", vram_mb: 8192, render_scale: 0.75, output: "", upscaler: "fsr-balanced", pipeline_wait: "balanced", ray_tracing: false, stability_mode: true, est_fps: [5, 10, 6] },
+    GpuHw { name: "Intel Arc A580 8GB", vram_mb: 8192, render_scale: 0.65, output: "", upscaler: "fsr-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [3, 7, 4] },
+    GpuHw { name: "Intel Arc A380 6GB", vram_mb: 6144, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "Intel Arc A310 4GB", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 2, 1] },
+    GpuHw { name: "Intel Arc B580 12GB", vram_mb: 12288, render_scale: 0.85, output: "", upscaler: "fsr-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: true, est_fps: [6, 12, 8] },
+    GpuHw { name: "Intel Arc B570 10GB", vram_mb: 10240, render_scale: 0.85, output: "", upscaler: "fsr-quality", pipeline_wait: "balanced", ray_tracing: false, stability_mode: true, est_fps: [6, 12, 8] },
+    GpuHw { name: "Intel Arc Graphics 140V", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "fsr-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "Intel Arc Graphics 130V", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "fsr-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "Intel Arc Graphics (Meteor Lake)", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "fsr-performance", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [1, 3, 1] },
+    GpuHw { name: "Intel Iris Xe Graphics (14th Gen)", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [0, 1, 0] },
+    GpuHw { name: "Intel Iris Xe Graphics (13th Gen)", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [0, 1, 0] },
+    GpuHw { name: "Intel Iris Xe Graphics (12th Gen)", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [0, 1, 0] },
+    GpuHw { name: "Intel Iris Xe Graphics (11th Gen)", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [0, 1, 0] },
+    GpuHw { name: "Intel Iris Xe Graphics G7", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [0, 1, 0] },
+    GpuHw { name: "Intel UHD Graphics 770", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [0, 0, 0] },
+    GpuHw { name: "Intel UHD Graphics 750", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [0, 0, 0] },
+    GpuHw { name: "Intel UHD Graphics 730", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [0, 0, 0] },
+    GpuHw { name: "Intel UHD Graphics 630", vram_mb: 4096, render_scale: 0.5, output: "", upscaler: "", pipeline_wait: "perf", ray_tracing: false, stability_mode: true, est_fps: [0, 0, 0] },
+];
+const HW_CPUS: &[CpuHw] = &[
+    // Hand-tuned
+    CpuHw { name: "AMD Ryzen 5 5500", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    // Intel
+    CpuHw { name: "Intel Core i5-9400F", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i5-9600K", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i7-9700K", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i9-9900K", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i9-9900KF", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i5-10400F", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i5-10600K", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i7-10700K", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i9-10900K", thin_threads: 6, under_threads: 2, land_threads: 3, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i5-11400F", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i5-11600K", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i7-11700K", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i9-11900K", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i3-12100F", thin_threads: 2, under_threads: 1, land_threads: 1, map_threads: 1, pipeline_workers: 1, async_submit: false, late_wait: false },
+    CpuHw { name: "Intel Core i5-12400F", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i5-12600K", thin_threads: 6, under_threads: 2, land_threads: 3, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i7-12700K", thin_threads: 6, under_threads: 2, land_threads: 3, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i9-12900K", thin_threads: 8, under_threads: 3, land_threads: 4, map_threads: 2, pipeline_workers: 4, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i5-13400F", thin_threads: 6, under_threads: 2, land_threads: 3, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i5-13500", thin_threads: 8, under_threads: 3, land_threads: 4, map_threads: 2, pipeline_workers: 4, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i5-13600K", thin_threads: 8, under_threads: 3, land_threads: 4, map_threads: 2, pipeline_workers: 4, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i7-13700K", thin_threads: 8, under_threads: 3, land_threads: 4, map_threads: 2, pipeline_workers: 4, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i9-13900K", thin_threads: 10, under_threads: 4, land_threads: 5, map_threads: 2, pipeline_workers: 5, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i5-14400F", thin_threads: 6, under_threads: 2, land_threads: 3, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i5-14600K", thin_threads: 8, under_threads: 3, land_threads: 4, map_threads: 2, pipeline_workers: 4, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i7-14700K", thin_threads: 10, under_threads: 4, land_threads: 5, map_threads: 2, pipeline_workers: 5, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i9-14900K", thin_threads: 10, under_threads: 4, land_threads: 5, map_threads: 2, pipeline_workers: 5, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core Ultra 5 225", thin_threads: 6, under_threads: 2, land_threads: 3, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core Ultra 5 235", thin_threads: 8, under_threads: 3, land_threads: 4, map_threads: 2, pipeline_workers: 4, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core Ultra 5 245K", thin_threads: 8, under_threads: 3, land_threads: 4, map_threads: 2, pipeline_workers: 4, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core Ultra 7 265K", thin_threads: 10, under_threads: 4, land_threads: 5, map_threads: 2, pipeline_workers: 5, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core Ultra 9 285K", thin_threads: 12, under_threads: 4, land_threads: 6, map_threads: 2, pipeline_workers: 6, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i7-1260U", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core i7-1360P", thin_threads: 6, under_threads: 2, land_threads: 3, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core Ultra 7 155H", thin_threads: 8, under_threads: 3, land_threads: 4, map_threads: 2, pipeline_workers: 4, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core Ultra 9 185H", thin_threads: 8, under_threads: 3, land_threads: 4, map_threads: 2, pipeline_workers: 4, async_submit: true, late_wait: true },
+    CpuHw { name: "Intel Core Ultra 7 258V", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    // AMD
+    CpuHw { name: "AMD Ryzen 3 3100", thin_threads: 2, under_threads: 1, land_threads: 1, map_threads: 1, pipeline_workers: 1, async_submit: false, late_wait: false },
+    CpuHw { name: "AMD Ryzen 3 3300X", thin_threads: 2, under_threads: 1, land_threads: 1, map_threads: 1, pipeline_workers: 1, async_submit: false, late_wait: false },
+    CpuHw { name: "AMD Ryzen 3 4100", thin_threads: 2, under_threads: 1, land_threads: 1, map_threads: 1, pipeline_workers: 1, async_submit: false, late_wait: false },
+    CpuHw { name: "AMD Ryzen 3 5300G", thin_threads: 2, under_threads: 1, land_threads: 1, map_threads: 1, pipeline_workers: 1, async_submit: false, late_wait: false },
+    CpuHw { name: "AMD Ryzen 5 3500X", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 5 3600", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 5 3600X", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 5 4500", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 5 5600", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 5 5600X", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 5 5600G", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 7 5700X3D", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 5 7500F", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 5 7600", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 5 7600X", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 5 7600X3D", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 5 8600G", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 5 9600X", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 7 3700X", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 7 3800X", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 7 5700X", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 7 5800X", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 7 5800X3D", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 7 5700G", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 7 7700", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 7 7700X", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 7 7800X3D", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 7 8700G", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 7 9700X", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 7 9800X3D", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 9 3900X", thin_threads: 6, under_threads: 2, land_threads: 3, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 9 3950X", thin_threads: 8, under_threads: 3, land_threads: 4, map_threads: 2, pipeline_workers: 4, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 9 5900X", thin_threads: 6, under_threads: 2, land_threads: 3, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 9 5950X", thin_threads: 8, under_threads: 3, land_threads: 4, map_threads: 2, pipeline_workers: 4, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 9 7900", thin_threads: 6, under_threads: 2, land_threads: 3, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 9 7900X", thin_threads: 6, under_threads: 2, land_threads: 3, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 9 7900X3D", thin_threads: 6, under_threads: 2, land_threads: 3, map_threads: 2, pipeline_workers: 4, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 9 7950X", thin_threads: 8, under_threads: 3, land_threads: 4, map_threads: 2, pipeline_workers: 4, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 9 7950X3D", thin_threads: 8, under_threads: 3, land_threads: 4, map_threads: 2, pipeline_workers: 5, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 9 9900X", thin_threads: 6, under_threads: 2, land_threads: 3, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 9 9900X3D", thin_threads: 6, under_threads: 2, land_threads: 3, map_threads: 2, pipeline_workers: 4, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 9 9950X", thin_threads: 8, under_threads: 3, land_threads: 4, map_threads: 2, pipeline_workers: 4, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 9 9950X3D", thin_threads: 8, under_threads: 3, land_threads: 4, map_threads: 2, pipeline_workers: 5, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 5 7640U", thin_threads: 3, under_threads: 2, land_threads: 2, map_threads: 1, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 7 7840U", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 7 7840HS", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen 9 7940HS", thin_threads: 4, under_threads: 2, land_threads: 2, map_threads: 2, pipeline_workers: 2, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen AI 9 HX 370", thin_threads: 6, under_threads: 2, land_threads: 3, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen AI 9 HX 375", thin_threads: 6, under_threads: 2, land_threads: 3, map_threads: 2, pipeline_workers: 3, async_submit: true, late_wait: true },
+    CpuHw { name: "AMD Ryzen Threadripper 7960X", thin_threads: 12, under_threads: 4, land_threads: 6, map_threads: 2, pipeline_workers: 6, async_submit: true, late_wait: true },
+];
+const HW_RAMS: &[RamHw] = &[
+    RamHw { name: "4 GB DDR3 1333 MHz",    gb: 4,   working_set_mb: 1350,  inplace: 4, window_kb: 32,  levels_on_demand: true  },
+    RamHw { name: "4 GB DDR3 1600 MHz",    gb: 4,   working_set_mb: 1350,  inplace: 4, window_kb: 32,  levels_on_demand: true  },
+    RamHw { name: "4 GB DDR4 2133 MHz",    gb: 4,   working_set_mb: 1500,  inplace: 4, window_kb: 32,  levels_on_demand: true  },
+    RamHw { name: "4 GB DDR4 2400 MHz",    gb: 4,   working_set_mb: 1500,  inplace: 4, window_kb: 32,  levels_on_demand: true  },
+    RamHw { name: "8 GB DDR3 1333 MHz",    gb: 8,   working_set_mb: 2700,  inplace: 3, window_kb: 48,  levels_on_demand: true  },
+    RamHw { name: "8 GB DDR3 1600 MHz",    gb: 8,   working_set_mb: 2700,  inplace: 3, window_kb: 48,  levels_on_demand: true  },
+    RamHw { name: "8 GB DDR3 1866 MHz",    gb: 8,   working_set_mb: 2700,  inplace: 3, window_kb: 48,  levels_on_demand: true  },
+    RamHw { name: "8 GB DDR4 2133 MHz",    gb: 8,   working_set_mb: 3000,  inplace: 3, window_kb: 48,  levels_on_demand: true  },
+    RamHw { name: "8 GB DDR4 2400 MHz",    gb: 8,   working_set_mb: 3000,  inplace: 3, window_kb: 48,  levels_on_demand: true  },
+    RamHw { name: "8 GB DDR4 2666 MHz",    gb: 8,   working_set_mb: 3000,  inplace: 3, window_kb: 48,  levels_on_demand: true  },
+    RamHw { name: "8 GB DDR4 3000 MHz",    gb: 8,   working_set_mb: 3000,  inplace: 3, window_kb: 48,  levels_on_demand: true  },
+    RamHw { name: "8 GB DDR4 3200 MHz",    gb: 8,   working_set_mb: 3000,  inplace: 3, window_kb: 48,  levels_on_demand: true  },
+    RamHw { name: "16 GB DDR3 1600 MHz",   gb: 16,  working_set_mb: 4522,  inplace: 2, window_kb: 64,  levels_on_demand: true  },
+    RamHw { name: "16 GB DDR3 2133 MHz",   gb: 16,  working_set_mb: 4522,  inplace: 2, window_kb: 64,  levels_on_demand: true  },
+    RamHw { name: "16 GB DDR4 2133 MHz",   gb: 16,  working_set_mb: 5024,  inplace: 2, window_kb: 64,  levels_on_demand: true  },
+    RamHw { name: "16 GB DDR4 2400 MHz",   gb: 16,  working_set_mb: 5024,  inplace: 2, window_kb: 64,  levels_on_demand: true  },
+    RamHw { name: "16 GB DDR4 2666 MHz",   gb: 16,  working_set_mb: 5024,  inplace: 2, window_kb: 64,  levels_on_demand: true  },
+    RamHw { name: "16 GB DDR4 3000 MHz",   gb: 16,  working_set_mb: 5024,  inplace: 2, window_kb: 64,  levels_on_demand: true  },
+    RamHw { name: "16 GB DDR4 3200 MHz",   gb: 16,  working_set_mb: 5024,  inplace: 2, window_kb: 64,  levels_on_demand: true  },
+    RamHw { name: "16 GB DDR4 3600 MHz",   gb: 16,  working_set_mb: 5024,  inplace: 2, window_kb: 64,  levels_on_demand: true  },
+    RamHw { name: "16 GB DDR4 4000 MHz",   gb: 16,  working_set_mb: 5024,  inplace: 2, window_kb: 64,  levels_on_demand: true  },
+    RamHw { name: "16 GB DDR5 4800 MHz",   gb: 16,  working_set_mb: 5275,  inplace: 2, window_kb: 64,  levels_on_demand: true  },
+    RamHw { name: "16 GB DDR5 5200 MHz",   gb: 16,  working_set_mb: 5275,  inplace: 2, window_kb: 64,  levels_on_demand: true  },
+    RamHw { name: "16 GB DDR5 5600 MHz",   gb: 16,  working_set_mb: 5275,  inplace: 2, window_kb: 64,  levels_on_demand: true  },
+    RamHw { name: "16 GB DDR5 6000 MHz",   gb: 16,  working_set_mb: 5526,  inplace: 2, window_kb: 64,  levels_on_demand: true  },
+    RamHw { name: "16 GB DDR5 6400 MHz",   gb: 16,  working_set_mb: 5526,  inplace: 2, window_kb: 64,  levels_on_demand: true  },
+    RamHw { name: "24 GB DDR5 4800 MHz",   gb: 24,  working_set_mb: 8400,  inplace: 2, window_kb: 96,  levels_on_demand: true  },
+    RamHw { name: "24 GB DDR5 5600 MHz",   gb: 24,  working_set_mb: 8400,  inplace: 2, window_kb: 96,  levels_on_demand: true  },
+    RamHw { name: "24 GB DDR5 6000 MHz",   gb: 24,  working_set_mb: 8800,  inplace: 2, window_kb: 96,  levels_on_demand: true  },
+    RamHw { name: "24 GB DDR5 6400 MHz",   gb: 24,  working_set_mb: 8800,  inplace: 2, window_kb: 96,  levels_on_demand: true  },
+    RamHw { name: "32 GB DDR4 2666 MHz",   gb: 32,  working_set_mb: 11000, inplace: 1, window_kb: 128, levels_on_demand: false },
+    RamHw { name: "32 GB DDR4 3000 MHz",   gb: 32,  working_set_mb: 11000, inplace: 1, window_kb: 128, levels_on_demand: false },
+    RamHw { name: "32 GB DDR4 3200 MHz",   gb: 32,  working_set_mb: 11000, inplace: 1, window_kb: 128, levels_on_demand: false },
+    RamHw { name: "32 GB DDR4 3600 MHz",   gb: 32,  working_set_mb: 11000, inplace: 1, window_kb: 128, levels_on_demand: false },
+    RamHw { name: "32 GB DDR4 4000 MHz",   gb: 32,  working_set_mb: 11000, inplace: 1, window_kb: 128, levels_on_demand: false },
+    RamHw { name: "32 GB DDR5 4800 MHz",   gb: 32,  working_set_mb: 11550, inplace: 1, window_kb: 128, levels_on_demand: false },
+    RamHw { name: "32 GB DDR5 5200 MHz",   gb: 32,  working_set_mb: 11550, inplace: 1, window_kb: 128, levels_on_demand: false },
+    RamHw { name: "32 GB DDR5 5600 MHz",   gb: 32,  working_set_mb: 11550, inplace: 1, window_kb: 128, levels_on_demand: false },
+    RamHw { name: "32 GB DDR5 6000 MHz",   gb: 32,  working_set_mb: 12100, inplace: 1, window_kb: 128, levels_on_demand: false },
+    RamHw { name: "32 GB DDR5 6400 MHz",   gb: 32,  working_set_mb: 12100, inplace: 1, window_kb: 128, levels_on_demand: false },
+    RamHw { name: "32 GB DDR5 7200 MHz",   gb: 32,  working_set_mb: 12100, inplace: 1, window_kb: 128, levels_on_demand: false },
+    RamHw { name: "48 GB DDR5 5600 MHz",   gb: 48,  working_set_mb: 17850, inplace: 1, window_kb: 160, levels_on_demand: false },
+    RamHw { name: "48 GB DDR5 6000 MHz",   gb: 48,  working_set_mb: 18700, inplace: 1, window_kb: 160, levels_on_demand: false },
+    RamHw { name: "48 GB DDR5 6400 MHz",   gb: 48,  working_set_mb: 18700, inplace: 1, window_kb: 160, levels_on_demand: false },
+    RamHw { name: "64 GB DDR4 3200 MHz",   gb: 64,  working_set_mb: 22000, inplace: 0, window_kb: 256, levels_on_demand: false },
+    RamHw { name: "64 GB DDR4 3600 MHz",   gb: 64,  working_set_mb: 22000, inplace: 0, window_kb: 256, levels_on_demand: false },
+    RamHw { name: "64 GB DDR5 5600 MHz",   gb: 64,  working_set_mb: 23100, inplace: 0, window_kb: 256, levels_on_demand: false },
+    RamHw { name: "64 GB DDR5 6000 MHz",   gb: 64,  working_set_mb: 24200, inplace: 0, window_kb: 256, levels_on_demand: false },
+    RamHw { name: "64 GB DDR5 6400 MHz",   gb: 64,  working_set_mb: 24200, inplace: 0, window_kb: 256, levels_on_demand: false },
+    RamHw { name: "64 GB DDR5 8000 MHz",   gb: 64,  working_set_mb: 24200, inplace: 0, window_kb: 256, levels_on_demand: false },
+    RamHw { name: "128 GB DDR4 3200 MHz",  gb: 128, working_set_mb: 48000, inplace: 0, window_kb: 512, levels_on_demand: false },
+    RamHw { name: "128 GB DDR5 5600 MHz",  gb: 128, working_set_mb: 50400, inplace: 0, window_kb: 512, levels_on_demand: false },
+    RamHw { name: "128 GB DDR5 6000 MHz",  gb: 128, working_set_mb: 52800, inplace: 0, window_kb: 512, levels_on_demand: false },
+];
+
+fn find_gpu(name: &str) -> Option<&'static GpuHw> { HW_GPUS.iter().find(|g| g.name == name) }
+fn find_cpu(name: &str) -> Option<&'static CpuHw> { HW_CPUS.iter().find(|c| c.name == name) }
+fn find_ram(name: &str) -> Option<&'static RamHw> { HW_RAMS.iter().find(|r| r.name == name) }
+
+/// Detected CPU brand via `wmic cpu get name`. Cached. Empty string on failure.
+fn detect_cpu_name() -> String {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| {
+        #[cfg(windows)] {
+            if let Ok(out) = Command::new("wmic").args(["cpu", "get", "name"]).output() {
+                let s = String::from_utf8_lossy(&out.stdout);
+                for line in s.lines().map(str::trim).filter(|l| !l.is_empty() && *l != "Name") {
+                    return line.to_string();
+                }
+            }
+        }
+        String::new()
+    }).clone()
+}
+
+/// Detected GPU brand via `wmic path win32_videocontroller get name`.
+fn detect_gpu_name() -> String {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| {
+        #[cfg(windows)] {
+            if let Ok(out) = Command::new("wmic").args(["path", "win32_videocontroller", "get", "name"]).output() {
+                let s = String::from_utf8_lossy(&out.stdout);
+                for line in s.lines().map(str::trim).filter(|l| !l.is_empty() && *l != "Name") {
+                    return line.to_string();
+                }
+            }
+        }
+        String::new()
+    }).clone()
+}
+
+/// Nearest GPU match from the catalogue; falls back to empty when none.
+fn nearest_catalogue_gpu(detected: &str) -> &'static str {
+    let d = detected.to_lowercase();
+    HW_GPUS.iter().find(|g| d.contains(&g.name.to_lowercase())).map(|g| g.name).unwrap_or("")
+}
+fn nearest_catalogue_cpu(detected: &str) -> &'static str {
+    let d = detected.to_lowercase();
+    HW_CPUS.iter().find(|c| d.contains(&c.name.to_lowercase())).map(|c| c.name).unwrap_or("")
+}
+fn nearest_catalogue_ram(ram_gb_: u64) -> &'static str {
+    HW_RAMS.iter().find(|r| r.gb as u64 == ram_gb_).map(|r| r.name).unwrap_or("")
+}
+
 /// Each profile is lifted from upstream `scripts/play.ps1`.
 /// Covers NVIDIA RTX 30/40/50-series + AMD RDNA2/3 + Intel Arc.
 fn gpu_profile() -> &'static str {
@@ -708,6 +1087,13 @@ struct Config {
     /// Banner ids the user has permanently dismissed via their X buttons.
     /// Excluded from pre-flight warning count and never re-shown.
     #[serde(default)] dismissed_banners: Vec<String>,
+    /// Hardware profile picks (names from HW_GPUS / HW_CPUS / HW_RAMS). Written
+    /// by the "Apply" button in Settings. Picking a profile applies its tuned
+    /// Settings overrides; the picks themselves are kept so the UI can show
+    /// what's currently applied.
+    #[serde(default)] hw_gpu: String,
+    #[serde(default)] hw_cpu: String,
+    #[serde(default)] hw_ram: String,
     /// Which backend exe to spawn. 1=the compat backend, 2=the compat backend, etc. (see BACKENDS).
     /// Each version has its own Vice-V<N>.exe in the install dir.
     #[serde(default = "default_backend_version")] backend_version: u32,
@@ -772,6 +1158,9 @@ impl Default for Config {
             frame_interval_ms: String::new(),
             upscaler:          String::new(),
             dismissed_banners: Vec::new(),
+            hw_gpu:            String::new(),
+            hw_cpu:            String::new(),
+            hw_ram:            String::new(),
             backend_version:   2,
         }
     }
@@ -861,6 +1250,12 @@ struct Status {
     frame_interval_ms: String,
     upscaler: String,
     dismissed_banners: Vec<String>,
+    /// Hardware picker catalogue + user picks + what was auto-detected.
+    hw_pick: (String, String, String),    // (gpu, cpu, ram)
+    hw_detected: (String, String, String),
+    hw_catalogue_gpus: Vec<(String, [u32; 3])>, // (name, est_fps[V1,V2,V3])
+    hw_catalogue_cpus: Vec<String>,
+    hw_catalogue_rams: Vec<String>,
     /// Current backend pick and the full list for the Settings dropdown.
     backend_version: u32,
     backends: Vec<(u32, String)>,
@@ -1032,6 +1427,11 @@ fn compute_status(cfg: &Config) -> Status {
         frame_interval_ms: cfg.frame_interval_ms.clone(),
         upscaler: cfg.upscaler.clone(),
         dismissed_banners: cfg.dismissed_banners.clone(),
+        hw_pick: (cfg.hw_gpu.clone(), cfg.hw_cpu.clone(), cfg.hw_ram.clone()),
+        hw_detected: (detect_gpu_name(), detect_cpu_name(), format!("{} GB", ram_gb())),
+        hw_catalogue_gpus: HW_GPUS.iter().map(|g| (g.name.to_string(), g.est_fps)).collect(),
+        hw_catalogue_cpus: HW_CPUS.iter().map(|c| c.name.to_string()).collect(),
+        hw_catalogue_rams: HW_RAMS.iter().map(|r| r.name.to_string()).collect(),
         backend_version: cfg.backend_version,
         backends: BACKENDS.iter().map(|b| (b.0, b.2.to_string())).collect(),
         recent_crashes: recent_crash_count(10) as u32,
@@ -1401,6 +1801,11 @@ fn launch_game(cfg: &Config, proxy: EventLoopProxy<UserEvent>) -> std::io::Resul
         .env(bcenv!("GAME_DIR"), &cfg.game_data_dir)
         .env(bcenv!("CACHE_DIR"), backend_cache_dir(cfg.backend_version))
         .env(bcenv!("DATA_DIR"),  vice_data_dir())
+        // Hard-disable Discord Rich Presence on every spawn. We don't own a
+        // Discord Application for ViceRecompile, so letting the backend fire
+        // its own leaks the upstream project name + logo to anyone with
+        // Discord open. Zero means off regardless of backend default.
+        .env(bcenv!("DISCORD"), "0")
         .env(bcenv!("TEXTURE_NO_WAIT"), "1")
         .env(bcenv!("RELAY"), "2")
         .env(bcenv!("WIDE_BACK"), "1")
@@ -4050,6 +4455,74 @@ fn main() -> wry::Result<()> {
                     log_event(&format!("preset_load: ok={ok} name={result}"));
                     let payload = serde_json::json!({"ok": ok, "msg": result});
                     let _ = ipc_proxy.send_event(UserEvent::RunJs(js_call("onPresetLoaded", &payload)));
+                }
+                "previewHardware" | "applyHardware" => {
+                    // Payload: {"gpu": "name", "cpu": "name", "ram": "name"}.
+                    // preview = compute merged Settings + est_fps per backend, send onHardwarePreview
+                    // apply   = write the merged Settings into Config and save
+                    let arg = msg.arg.unwrap_or(serde_json::Value::Null);
+                    let gpu = arg.get("gpu").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let cpu = arg.get("cpu").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let ram = arg.get("ram").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let g = find_gpu(&gpu); let c = find_cpu(&cpu); let r = find_ram(&ram);
+                    // Merge overlay — only writes fields the profile declared.
+                    let merged = serde_json::json!({
+                        "render_scale":      g.map(|g| g.render_scale).unwrap_or(0.0),
+                        "output_resolution": g.map(|g| g.output).unwrap_or(""),
+                        "upscaler":          g.map(|g| g.upscaler).unwrap_or(""),
+                        "pipeline_wait":     g.map(|g| g.pipeline_wait).unwrap_or(""),
+                        "ray_tracing":       g.map(|g| g.ray_tracing).unwrap_or(false),
+                        "stability_mode":    g.map(|g| g.stability_mode).unwrap_or(false),
+                        "thin_threads":      c.map(|c| c.thin_threads).unwrap_or(0),
+                        "under_threads":     c.map(|c| c.under_threads).unwrap_or(0),
+                        "land_threads":      c.map(|c| c.land_threads).unwrap_or(0),
+                        "map_threads":       c.map(|c| c.map_threads).unwrap_or(0),
+                        "pipeline_workers":  c.map(|c| c.pipeline_workers).unwrap_or(0),
+                        "async_submit":      c.map(|c| c.async_submit).unwrap_or(false),
+                        "late_wait":         c.map(|c| c.late_wait).unwrap_or(false),
+                        "ram_working_set_mb": r.map(|r| r.working_set_mb).unwrap_or(0),
+                        "ram_inplace":       r.map(|r| r.inplace).unwrap_or(0),
+                        "ram_window_kb":     r.map(|r| r.window_kb).unwrap_or(0),
+                        "ram_levels_on_demand": r.map(|r| r.levels_on_demand).unwrap_or(false),
+                    });
+                    let est = g.map(|g| g.est_fps).unwrap_or([0,0,0]);
+                    if msg.cmd == "previewHardware" {
+                        let payload = serde_json::json!({
+                            "gpu": gpu, "cpu": cpu, "ram": ram,
+                            "settings": merged,
+                            "est_fps": est,
+                        });
+                        let _ = ipc_proxy.send_event(UserEvent::RunJs(js_call("onHardwarePreview", &payload)));
+                    } else {
+                        // Apply: write picks + merged settings to Config.
+                        {
+                            let mut cfg = ipc_cfg.lock().unwrap();
+                            cfg.hw_gpu = gpu.clone();
+                            cfg.hw_cpu = cpu.clone();
+                            cfg.hw_ram = ram.clone();
+                            if let Some(g) = g {
+                                cfg.render_scale      = g.render_scale;
+                                cfg.output_resolution = g.output.to_string();
+                                cfg.upscaler          = g.upscaler.to_string();
+                                cfg.pipeline_wait     = g.pipeline_wait.to_string();
+                                cfg.ray_tracing       = g.ray_tracing;
+                                cfg.stability_mode    = g.stability_mode;
+                            }
+                            if let Some(c) = c {
+                                cfg.thin_threads     = c.thin_threads;
+                                cfg.under_threads    = c.under_threads;
+                                cfg.land_threads     = c.land_threads;
+                                cfg.map_threads      = c.map_threads;
+                                cfg.pipeline_workers = c.pipeline_workers;
+                                cfg.async_submit     = c.async_submit;
+                                cfg.late_wait        = c.late_wait;
+                            }
+                            let _ = cfg.save();
+                        }
+                        log_event(&format!("hw profile applied: gpu={gpu} cpu={cpu} ram={ram}"));
+                        let s = compute_status(&ipc_cfg.lock().unwrap());
+                        let _ = ipc_proxy.send_event(UserEvent::RunJs(js_call("onStatus", &s)));
+                    }
                 }
                 "markPrecachedManually" => {
                     // Escape hatch: user knows they've pre-cached but

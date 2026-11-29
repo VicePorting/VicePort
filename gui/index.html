@@ -501,6 +501,32 @@
 
     <div class="s-body">
       <div data-pane="game">
+        <h3>Hardware profile</h3>
+        <p class="hint">Pick what is in your PC. Type to search, use chips to filter, click the detected hint to auto-fill. Apply writes the tuned Settings.</p>
+        <label class="field"><span class="lbl">GPU</span>
+          <div class="hwChips" data-target="hwGpuInput" style="display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap">
+            <button type="button" class="btn sm hwChip active" data-filter="">All</button>
+            <button type="button" class="btn sm hwChip" data-filter="nvidia">NVIDIA</button>
+            <button type="button" class="btn sm hwChip" data-filter="amd">AMD</button>
+            <button type="button" class="btn sm hwChip" data-filter="intel">Intel</button>
+            <button type="button" class="btn sm hwChip" data-filter="mobile">Mobile</button>
+          </div>
+          <input type="text" id="hwGpuInput" list="hwGpuList" autocomplete="off" spellcheck="false" placeholder="Start typing a GPU — e.g. RTX 4070">
+          <datalist id="hwGpuList"></datalist>
+          <span class="hint hwDetected" id="hwGpuDetected" style="display:block;margin-top:4px"></span>
+        </label>
+        <label class="field"><span class="lbl">CPU</span>
+          <input type="text" id="hwCpuInput" list="hwCpuList" autocomplete="off" spellcheck="false" placeholder="Start typing a CPU — e.g. Ryzen 7 7800X3D">
+          <datalist id="hwCpuList"></datalist>
+          <span class="hint hwDetected" id="hwCpuDetected" style="display:block;margin-top:4px"></span>
+        </label>
+        <label class="field"><span class="lbl">RAM</span>
+          <input type="text" id="hwRamInput" list="hwRamList" autocomplete="off" spellcheck="false" placeholder="Start typing — e.g. 32 GB DDR5 6000 MHz">
+          <datalist id="hwRamList"></datalist>
+          <span class="hint hwDetected" id="hwRamDetected" style="display:block;margin-top:4px"></span>
+        </label>
+        <div id="hwPreview" style="margin:8px 0;padding:10px 12px;border:1px solid var(--line-2);border-radius:6px;background:rgba(255,255,255,.02);font-size:12px;color:var(--faint);white-space:pre-line">Pick a GPU/CPU/RAM to see estimated fps per backend.</div>
+        <button type="button" class="btn pri" id="hwApplyBtn">Apply hardware profile</button>
         <h3>Game files</h3>
         <label class="field"><span class="lbl">Game executable</span>
           <div class="with-btn"><input class="mono" id="exeInput" placeholder="C:\path\to\game_scarlett_master.exe" spellcheck="false">
@@ -855,6 +881,51 @@
     if (Array.isArray(s.backends)) {
       if (mbi.options.length !== s.backends.length) mbi.replaceChildren(...s.backends.map(([v, label]) => new Option(label, v)));
       mbi.value = String(s.backend_version || 2);
+    }
+    // Hardware profile pickers: fill datalist autocomplete lists + a clickable
+    // "(Detected: X)" hint that auto-fills the input. Filter chips above the
+    // GPU input narrow the datalist (NVIDIA/AMD/Intel/Mobile).
+    const hwFillDatalist = (listId, names) => {
+      const dl = el(listId); if (!dl) return;
+      dl.innerHTML = '';
+      const frag = document.createDocumentFragment();
+      for (const n of names) { const o = document.createElement('option'); o.value = n; frag.appendChild(o); }
+      dl.appendChild(frag);
+    };
+    const hwSetInput = (id, picked) => {
+      const inp = el(id); if (!inp) return;
+      if (typeof picked === 'string' && picked && document.activeElement !== inp) inp.value = picked;
+    };
+    const hwSetDetected = (hintId, inputId, detected) => {
+      const h = el(hintId); if (!h) return;
+      if (!detected) { h.textContent = ''; h.onclick = null; return; }
+      h.textContent = '(Detected: ' + detected + ') — click to use';
+      h.style.cursor = 'pointer';
+      h.onclick = () => { const inp = el(inputId); if (!inp) return; inp.value = detected; inp.dispatchEvent(new Event('input', { bubbles: true })); };
+    };
+    if (Array.isArray(s.hw_catalogue_gpus)) {
+      const gpuNames = s.hw_catalogue_gpus.map(e => Array.isArray(e) ? e[0] : e);
+      const gpuFps = {};
+      for (const e of s.hw_catalogue_gpus) { if (Array.isArray(e)) gpuFps[e[0]] = e[1] || []; }
+      window.__hwCatalogue = {
+        gpuNames,
+        gpuFps,
+        cpus: Array.isArray(s.hw_catalogue_cpus) ? s.hw_catalogue_cpus.slice() : [],
+        rams: Array.isArray(s.hw_catalogue_rams) ? s.hw_catalogue_rams.slice() : [],
+      };
+      const curFilter = (window.__hwGpuFilter || '').toLowerCase();
+      const filtered = curFilter ? gpuNames.filter(n => n.toLowerCase().includes(curFilter)) : gpuNames;
+      hwFillDatalist('hwGpuList', filtered);
+      hwFillDatalist('hwCpuList', window.__hwCatalogue.cpus);
+      hwFillDatalist('hwRamList', window.__hwCatalogue.rams);
+      const pick = Array.isArray(s.hw_pick) ? s.hw_pick : ['', '', ''];
+      hwSetInput('hwGpuInput', pick[0]);
+      hwSetInput('hwCpuInput', pick[1]);
+      hwSetInput('hwRamInput', pick[2]);
+      const det = Array.isArray(s.hw_detected) ? s.hw_detected : ['', '', ''];
+      hwSetDetected('hwGpuDetected', 'hwGpuInput', det[0]);
+      hwSetDetected('hwCpuDetected', 'hwCpuInput', det[1]);
+      hwSetDetected('hwRamDetected', 'hwRamInput', det[2]);
     }
     // Per-backend UI gating: grey settings the selected backend can't read.
     // V2 has no pre-cache subcommands (auto-warms on first play).
@@ -1274,6 +1345,81 @@
     const v = parseInt(e.target.value, 10) || 2;
     say(`switched backend to V${v} — press Play to run it`);
     call('setConfig', { backend_version: v });
+  };
+  // Hardware pickers: debounced preview-on-input, filter-chip click handlers,
+  // Apply click. Preview panel shows est fps per backend from catalogue.
+  const hwResolve = (id) => { const inp = el(id); return inp ? (inp.value || '').trim() : ''; };
+  const hwCurrentPick = () => ({ gpu: hwResolve('hwGpuInput'), cpu: hwResolve('hwCpuInput'), ram: hwResolve('hwRamInput') });
+  let __hwPreviewTimer = null;
+  const hwPreviewNow = () => {
+    if (__hwPreviewTimer) clearTimeout(__hwPreviewTimer);
+    __hwPreviewTimer = setTimeout(() => { __hwPreviewTimer = null; call('previewHardware', hwCurrentPick()); }, 200);
+  };
+  for (const id of ['hwGpuInput','hwCpuInput','hwRamInput']) {
+    const inp = el(id); if (!inp) continue;
+    inp.addEventListener('input', hwPreviewNow);
+    inp.addEventListener('change', hwPreviewNow);
+  }
+  window.__hwGpuFilter = '';
+  document.querySelectorAll('.hwChips').forEach(group => {
+    const targetId = group.getAttribute('data-target');
+    group.querySelectorAll('.hwChip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        group.querySelectorAll('.hwChip').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const filter = (btn.getAttribute('data-filter') || '').toLowerCase();
+        if (targetId === 'hwGpuInput') {
+          window.__hwGpuFilter = filter;
+          const cat = window.__hwCatalogue;
+          if (!cat || !Array.isArray(cat.gpuNames)) return;
+          const names = filter ? cat.gpuNames.filter(n => n.toLowerCase().includes(filter)) : cat.gpuNames;
+          const dl = el('hwGpuList');
+          dl.innerHTML = '';
+          const frag = document.createDocumentFragment();
+          for (const n of names) { const o = document.createElement('option'); o.value = n; frag.appendChild(o); }
+          dl.appendChild(frag);
+          const inp = el('hwGpuInput'); if (inp) inp.focus();
+          say('GPU filter: ' + (filter || 'all') + ' (' + names.length + ')');
+        }
+      });
+    });
+  });
+  el('hwApplyBtn')?.addEventListener('click', () => {
+    const btn = el('hwApplyBtn'); if (!btn) return;
+    const pick = hwCurrentPick();
+    if (!pick.gpu && !pick.cpu && !pick.ram) { say('Pick at least one hardware field before applying.'); return; }
+    const box = el('hwPreview');
+    const prevPreview = box ? box.textContent : '';
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Applying…';
+    if (box) box.textContent = 'Applying tuned settings for ' + [pick.gpu, pick.cpu, pick.ram].filter(Boolean).join(' · ') + '…';
+    // applyHardware is fire-and-forget over IPC; the native side writes
+    // config.json synchronously but the webview offers no completion signal,
+    // so hold the busy state ~700ms then flip to a visible confirmation.
+    call('applyHardware', pick);
+    setTimeout(() => {
+      btn.disabled = false;
+      btn.textContent = '✓ Applied — click again to re-apply';
+      if (box) box.textContent = '✓ Applied: ' + [pick.gpu, pick.cpu, pick.ram].filter(Boolean).join(' · ') + '\nSettings written. Close Settings and hit Play to use the new tuning.';
+      say('hardware profile applied');
+      setTimeout(() => {
+        btn.textContent = origText || 'Apply hardware profile';
+        if (box && box.textContent.startsWith('✓ Applied:')) box.textContent = prevPreview;
+      }, 3500);
+    }, 700);
+  });
+  window.onHardwarePreview = (p) => {
+    const box = el('hwPreview'); if (!box) return;
+    const cat = window.__hwCatalogue || {};
+    const gpuName = (p.gpu || hwResolve('hwGpuInput') || '').trim();
+    const fps = (cat.gpuFps && cat.gpuFps[gpuName]) || p.est_fps || [0,0,0];
+    const [v1, v2, v3] = fps;
+    const settingsChanged = Object.entries(p.settings || {}).filter(([,v]) => v !== 0 && v !== false && v !== '').length;
+    const fpsLine = (v1 || v2 || v3)
+      ? `Estimated fps  —  V1: ${v1 || '—'}  ·  V2: ${v2 || '—'}  ·  V3: ${v3 || '—'}`
+      : 'No catalogue match — pick an exact name from the autocomplete list.';
+    box.textContent = `${fpsLine}\n${settingsChanged} setting(s) would change on Apply.`;
   };
   el('exeBrowseBtn').onclick = () => call('pickGameExe');
   el('dataBrowseBtn').onclick = () => call('pickGameDataDir');
