@@ -12,6 +12,27 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
+
+mod system;
+
+use system::ram_gb;
+
+// Custom CacheStatus Layer
+mod cache;
+use cache::CacheStatus;
+
+// Use:
+// let status = CacheStatus::default();
+//
+// let status = CacheStatus {
+//     running: true,
+//     done: 10,
+//     line: "Processing shaders...".into(),
+//     eta_secs: Some(30),
+//     last_result: None,
+//     pid: 1234,
+// };
+
 #[cfg(windows)]
 static JOB: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 /// GitHub repo the launcher checks for updates (and that ships with the
@@ -52,22 +73,23 @@ static TAIL_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::ne
 static PLAY_LOG_PATH: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
 /// Total installed system RAM in GB, probed once via Windows API. 0 on failure.
-#[cfg(windows)]
-fn ram_gb() -> u64 {
-    static R: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *R.get_or_init(|| {
-        extern "system" {
-            fn GetPhysicallyInstalledSystemMemory(total_kb: *mut u64) -> i32;
-        }
-        let mut kb: u64 = 0;
-        unsafe {
-            if GetPhysicallyInstalledSystemMemory(&mut kb) != 0 {
-                return kb / (1024 * 1024);
-            }
-        }
-        0
-    })
-}
+// #[cfg(windows)]
+// fn ram_gb() -> u64 {
+//     static R: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+//     *R.get_or_init(|| {
+//         extern "system" {
+//             fn GetPhysicallyInstalledSystemMemory(total_kb: *mut u64) -> i32;
+//         }
+//         let mut kb: u64 = 0;
+//         unsafe {
+//             if GetPhysicallyInstalledSystemMemory(&mut kb) != 0 {
+//                 return kb / (1024 * 1024);
+//             }
+//         }
+//         0
+//     })
+// }
+    
 #[cfg(not(windows))]
 fn ram_gb() -> u64 { 0 }
 
