@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
+mod helpers;
+use helpers::{silent_cmd, vice_version};
+
 mod system;
 
 use system::ram_gb;
@@ -113,8 +116,9 @@ fn silent_cmd(name: &str) -> std::process::Command {
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     cmd
 }
-#[cfg(not(windows))]
-fn silent_cmd(name: &str) -> std::process::Command { std::process::Command::new(name) }
+// Is split into a module now. (May be removed here, after testing.)
+// #[cfg(not(windows))]
+// fn silent_cmd(name: &str) -> std::process::Command { std::process::Command::new(name) }
 
 #[cfg(windows)]
 fn hags_enabled() -> Option<bool> {
@@ -140,21 +144,22 @@ fn hags_enabled() -> Option<bool> {
 #[cfg(not(windows))]
 fn hags_enabled() -> Option<bool> { None }
 
+// Removed, is now located in `helpers/command.rs`
 /// Vice.exe --version output (e.g. "vice 0.1.0"). Empty when Vice
 /// isn't runnable from the configured path. Probed once per process.
-fn vice_version(vice_exe: &str) -> String {
-    static R: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    R.get_or_init(|| {
-        if vice_exe.is_empty() { return String::new(); }
-        silent_cmd(vice_exe) // plain Command flashed a console window in release builds
-            .arg("--version")
-            .output()
-            .ok()
-            .and_then(|o| if o.status.success() { Some(o) } else { None })
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_default()
-    }).clone()
-}
+// fn vice_version(vice_exe: &str) -> String {
+//     static R: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+//     R.get_or_init(|| {
+//         if vice_exe.is_empty() { return String::new(); }
+//         silent_cmd(vice_exe) // plain Command flashed a console window in release builds
+//             .arg("--version")
+//             .output()
+//             .ok()
+//             .and_then(|o| if o.status.success() { Some(o) } else { None })
+//             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+//             .unwrap_or_default()
+//     }).clone()
+// }
 
 /// Windows build number via `RtlGetVersion`. Users on < 22631 (Win 11
 /// 23H2) have limited DirectStorage support; 26100+ (24H2) gets the
