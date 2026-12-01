@@ -13,6 +13,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
+#[cfg(windows)]
+mod windows;
+
+#[cfg(windows)]
+use windows::windows_build;
+
 mod helpers;
 use helpers::{silent_cmd, vice_version};
 
@@ -109,13 +115,14 @@ fn ram_gb() -> u64 { 0 }
 /// frame instead of the driver batching them.
 /// `Command::new(name)` with CREATE_NO_WINDOW set on Windows so console
 /// shell-outs from Status refresh (every 15 s) don't flash cmd windows.
-#[cfg(windows)]
-fn silent_cmd(name: &str) -> std::process::Command {
-    use std::os::windows::process::CommandExt;
-    let mut cmd = std::process::Command::new(name);
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    cmd
-}
+// #[cfg(windows)]
+// fn silent_cmd(name: &str) -> std::process::Command {
+//     use std::os::windows::process::CommandExt;
+//     let mut cmd = std::process::Command::new(name);
+//     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+//     cmd
+// }
+// // // / // / // // /
 // Is split into a module now. (May be removed here, after testing.)
 // #[cfg(not(windows))]
 // fn silent_cmd(name: &str) -> std::process::Command { std::process::Command::new(name) }
@@ -165,35 +172,36 @@ fn hags_enabled() -> Option<bool> { None }
 /// 23H2) have limited DirectStorage support; 26100+ (24H2) gets the
 /// full feature set Vice's Native backend wants. Logged per-session so
 /// support reports include the OS build.
-#[cfg(windows)]
-fn windows_build() -> Option<u32> {
-    #[repr(C)]
-    struct OsVersionInfo {
-        size: u32,
-        major: u32,
-        minor: u32,
-        build: u32,
-        platform: u32,
-        csd: [u16; 128],
-        sp_major: u16,
-        sp_minor: u16,
-        suite_mask: u16,
-        product_type: u8,
-        reserved: u8,
-    }
-    extern "system" {
-        fn RtlGetVersion(info: *mut OsVersionInfo) -> i32;
-    }
-    let mut v = OsVersionInfo {
-        size: std::mem::size_of::<OsVersionInfo>() as u32,
-        major: 0, minor: 0, build: 0, platform: 0,
-        csd: [0; 128], sp_major: 0, sp_minor: 0,
-        suite_mask: 0, product_type: 0, reserved: 0,
-    };
-    // SAFETY: valid buffer with size set per Windows SDK.
-    let s = unsafe { RtlGetVersion(&mut v) };
-    if s == 0 { Some(v.build) } else { None }
-}
+// #[cfg(windows)]
+// fn windows_build() -> Option<u32> {
+//     #[repr(C)]
+//     struct OsVersionInfo {
+//         size: u32,
+//         major: u32,
+//         minor: u32,
+//         build: u32,
+//         platform: u32,
+//         csd: [u16; 128],
+//         sp_major: u16,
+//         sp_minor: u16,
+//         suite_mask: u16,
+//         product_type: u8,
+//         reserved: u8,
+//     }
+//     extern "system" {
+//         fn RtlGetVersion(info: *mut OsVersionInfo) -> i32;
+//     }
+//     let mut v = OsVersionInfo {
+//         size: std::mem::size_of::<OsVersionInfo>() as u32,
+//         major: 0, minor: 0, build: 0, platform: 0,
+//         csd: [0; 128], sp_major: 0, sp_minor: 0,
+//         suite_mask: 0, product_type: 0, reserved: 0,
+//     };
+//     // SAFETY: valid buffer with size set per Windows SDK.
+//     let s = unsafe { RtlGetVersion(&mut v) };
+//     if s == 0 { Some(v.build) } else { None }
+// }
+
 #[cfg(not(windows))]
 fn windows_build() -> Option<u32> { None }
 
