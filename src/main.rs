@@ -238,6 +238,7 @@ fn free_ram_gb() -> Option<u64> {
     let ok = unsafe { GlobalMemoryStatusEx(&mut m) };
     if ok == 0 { None } else { Some(m.avail_phys / (1 << 30)) }
 }
+
 #[cfg(not(windows))]
 fn free_ram_gb() -> Option<u64> { None }
 
@@ -246,22 +247,24 @@ fn free_ram_gb() -> Option<u64> { None }
 /// the registry fallback. Drivers older than 537.42 (July 2023) have
 /// a known DirectX 12 translation regression that caps fps on this
 /// title; the UI surfaces a warning below that cutoff.
-#[cfg(windows)]
-fn nvidia_driver_version() -> Option<(u32, u32)> {
-    static R: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
-    *R.get_or_init(|| {
-        // nvidia-smi ships with every NVIDIA driver install and parses cleanly.
-        let out = silent_cmd("nvidia-smi")
-            .args(["--query-gpu=driver_version", "--format=csv,noheader"])
-            .output()
-            .ok()?;
-        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        let mut parts = text.split('.');
-        let major = parts.next()?.parse::<u32>().ok()?;
-        let minor = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
-        Some((major, minor))
-    })
-}
+
+// Migrated to drivers/nvidiaversion.rs...
+// #[cfg(windows)]
+// fn nvidia_driver_version() -> Option<(u32, u32)> {
+//     static R: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
+//     *R.get_or_init(|| {
+//         // nvidia-smi ships with every NVIDIA driver install and parses cleanly.
+//         let out = silent_cmd("nvidia-smi")
+//             .args(["--query-gpu=driver_version", "--format=csv,noheader"])
+//             .output()
+//             .ok()?;
+//         let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+//         let mut parts = text.split('.');
+//         let major = parts.next()?.parse::<u32>().ok()?;
+//         let minor = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+//         Some((major, minor))
+//     })
+// }
 #[cfg(not(windows))]
 fn nvidia_driver_version() -> Option<(u32, u32)> { None }
 
