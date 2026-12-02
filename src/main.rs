@@ -1,11 +1,3 @@
-// GTA VI launcher — single-window wry app. Framework layer:
-//   - Config: JSON in %APPDATA%\ViceRecompile\config.json; game exe + shims dir.
-//   - Status: live state snapshot (exe exists, size, shims found/missing) sent to the UI.
-//   - Launch: spawns the exe with shims dir prepended to PATH so LoadLibrary
-//     finds our shim DLLs ahead of anything else. One-way fire-and-forget for now.
-//   - IPC: JS -> Rust posts {cmd, arg}; Rust -> JS calls window.on<Event>(...) via
-//     evaluate_script dispatched from the event loop.
-
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
 use std::borrow::Cow;
