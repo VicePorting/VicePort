@@ -1,6 +1,9 @@
-#[cfg(not(windows))]
-pub fn silent_cmd(name: &str) -> std::process::Command {
-    std::process::Command::new(name)
+#[cfg(windows)]
+fn silent_cmd(name: &str) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new(name);
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    cmd
 }
 
 pub fn vice_version(vice_exe: &str) -> String {

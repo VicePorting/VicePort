@@ -28,7 +28,6 @@ use system::ram_gb;
 
 // Driver
 mod drivers;
-
 use drivers::nvidia_driver_version;
 
 // Custom CacheStatus Layer

@@ -1,8 +1,3 @@
-#[cfg(not(windows))]
-pub fn silent_cmd(name: &str) -> std::process::Command {
-    std::process::Command::new(name)
-}
-
 #[cfg(windows)]
 fn silent_cmd(name: &str) -> std::process::Command {
     use std::os::windows::process::CommandExt;
